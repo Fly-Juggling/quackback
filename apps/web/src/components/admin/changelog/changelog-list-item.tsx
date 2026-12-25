@@ -1,4 +1,4 @@
-import { CHANGELOG_NOTIFICATION_LABELS, CHANGELOG_STATUS_LABELS } from './changelog-status-labels'
+import { CHANGELOG_STATUS_LABELS } from './changelog-status-labels'
 import { FormattedMessage, useIntl } from 'react-intl'
 import { Button } from '@/components/ui/button'
 import { StatusBadge } from '@/components/ui/status-badge'
@@ -26,8 +26,6 @@ interface ChangelogListItemProps {
   title: string
   content: string
   status: 'draft' | 'scheduled' | 'published'
-  notifyOnPublish?: boolean | null
-  notificationClaimed?: boolean
   publishedAt: string | null
   displayDate?: string | null
   createdAt: string
@@ -56,8 +54,6 @@ export function ChangelogListItem({
   title,
   content,
   status,
-  notifyOnPublish,
-  notificationClaimed,
   publishedAt,
   displayDate,
   createdAt,
@@ -86,21 +82,11 @@ export function ChangelogListItem({
       {/* Content */}
       <div className="flex-1 min-w-0">
         {/* Status badge */}
-        <div className="mb-1 flex flex-wrap items-center gap-2">
-          <StatusBadge
-            name={intl.formatMessage(
-              status === 'published' && notificationClaimed && notifyOnPublish === false
-                ? CHANGELOG_NOTIFICATION_LABELS.quiet
-                : CHANGELOG_STATUS_LABELS[status]
-            )}
-            color={STATUS_COLORS[status]}
-          />
-          {status !== 'draft' && !notificationClaimed && notifyOnPublish === null && (
-            <span className="text-xs text-warning">
-              <FormattedMessage {...CHANGELOG_NOTIFICATION_LABELS.held} />
-            </span>
-          )}
-        </div>
+        <StatusBadge
+          name={intl.formatMessage(CHANGELOG_STATUS_LABELS[status])}
+          color={STATUS_COLORS[status]}
+          className="mb-1"
+        />
 
         {/* Title */}
         <h3 dir="auto" className="font-semibold text-base text-foreground line-clamp-1">

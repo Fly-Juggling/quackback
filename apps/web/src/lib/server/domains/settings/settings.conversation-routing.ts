@@ -6,12 +6,7 @@
  * existing installs keep their toggle until an admin saves the hub card.
  */
 import { logger } from '@/lib/server/logger'
-import {
-  type SettingsWriteOptions,
-  wrapDbError,
-  writeMetadataKey,
-  requireSettingsCached,
-} from './settings.helpers'
+import { wrapDbError, writeMetadataKey, requireSettingsCached } from './settings.helpers'
 
 const log = logger.child({ component: 'settings-conversation-routing' })
 
@@ -78,8 +73,7 @@ export async function getConversationRouting(): Promise<ConversationRoutingConfi
 }
 
 export async function updateConversationRouting(
-  input: ConversationRoutingConfig,
-  options: SettingsWriteOptions = {}
+  input: ConversationRoutingConfig
 ): Promise<ConversationRoutingConfig> {
   log.info({ enabled: input.enabled }, 'update conversation routing')
   try {
@@ -87,7 +81,7 @@ export async function updateConversationRouting(
       enabled: input.enabled === true,
       strategy: 'auto_assign_active',
     }
-    await writeMetadataKey(METADATA_KEY, next, options)
+    await writeMetadataKey(METADATA_KEY, next)
     return next
   } catch (error) {
     log.error({ err: error }, 'update conversation routing failed')

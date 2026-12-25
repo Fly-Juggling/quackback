@@ -1,6 +1,14 @@
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useState, useCallback, useEffect, startTransition, Suspense, type ReactNode } from 'react'
+import {
+  useState,
+  useCallback,
+  useEffect,
+  useMemo,
+  startTransition,
+  Suspense,
+  type ReactNode,
+} from 'react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/shared/spinner'
@@ -109,7 +117,7 @@ export function ChangelogList() {
   })
 
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } = useInfiniteQuery(
-    changelogQueries.list({ status: filters.status, sort: filters.sort, search: filters.search })
+    changelogQueries.list({ status: filters.status, sort: filters.sort })
   )
 
   const loadMoreRef = useInfiniteScroll({
@@ -143,7 +151,20 @@ export function ChangelogList() {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [])
 
-  const entries = data?.pages.flatMap((page) => page.items) ?? []
+  const allEntries = data?.pages.flatMap((page) => page.items) ?? []
+
+  // Client-side search filtering; the server returns the chosen order
+  const entries = useMemo(() => {
+    const q = filters.search?.toLowerCase()
+    return q
+      ? allEntries.filter(
+          (e) =>
+            e.title.toLowerCase().includes(q) ||
+            e.content.toLowerCase().includes(q) ||
+            e.author?.name.toLowerCase().includes(q)
+        )
+      : allEntries
+  }, [allEntries, filters.search])
 
   // Navigate to entry via URL for shareable links
   const handleEdit = useCallback(
@@ -268,8 +289,6 @@ export function ChangelogList() {
                       title={entry.title}
                       content={entry.content}
                       status={entry.status}
-                      notifyOnPublish={entry.notifyOnPublish}
-                      notificationClaimed={entry.notificationClaimed}
                       publishedAt={entry.publishedAt}
                       displayDate={entry.displayDate}
                       createdAt={entry.createdAt}

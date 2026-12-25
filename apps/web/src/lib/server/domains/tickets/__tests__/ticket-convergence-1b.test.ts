@@ -77,10 +77,9 @@ vi.mock('../ticket.webhooks', () => ticketEmit)
 
 // The conversation-side event bridge: emitConversationCreated is the gating
 // table's FIRE assertion point (conversation.created workflows + webhooks both
-// ride it); recordVisitorEvents is the redirect pipeline's assertion point.
+// ride it); emitMessageCreated is the redirect pipeline's assertion point.
 const convEmit = vi.hoisted(() => ({
   emitConversationCreated: vi.fn().mockResolvedValue(undefined),
-  recordVisitorEvents: vi.fn(),
   emitMessageCreated: vi.fn().mockResolvedValue(undefined),
   emitMessageNoteCreated: vi.fn().mockResolvedValue(undefined),
   emitMessageDeleted: vi.fn().mockResolvedValue(undefined),
@@ -471,8 +470,7 @@ describe.skipIf(!fixture.available)('convergence Phase 1b (real DB, rolled back)
       expect(assistant.runAssistantTurnForConversation).not.toHaveBeenCalled()
       // The opening message itself went through the pipeline (message.created
       // fired exactly once, for it).
-      expect(convEmit.recordVisitorEvents).toHaveBeenCalledTimes(1)
-      expect(convEmit.emitMessageCreated).not.toHaveBeenCalled()
+      expect(convEmit.emitMessageCreated).toHaveBeenCalledTimes(1)
     })
 
     it('dispatches ticket.created with the pair link already visible (the event-trigger race fix)', async () => {
@@ -544,8 +542,7 @@ describe.skipIf(!fixture.available)('convergence Phase 1b (real DB, rolled back)
       await intakeCreate(requesterP, { title: 'intake pair', description: 'opening' })
       await flushAssistantChain()
 
-      expect(convEmit.recordVisitorEvents).toHaveBeenCalledTimes(1)
-      expect(convEmit.emitMessageCreated).not.toHaveBeenCalled()
+      expect(convEmit.emitMessageCreated).toHaveBeenCalledTimes(1)
       expect(ticketEmit.emitTicketReplied).not.toHaveBeenCalled()
     })
 
@@ -566,8 +563,7 @@ describe.skipIf(!fixture.available)('convergence Phase 1b (real DB, rolled back)
       )
       await flushAssistantChain()
 
-      expect(convEmit.recordVisitorEvents).toHaveBeenCalledTimes(1)
-      expect(convEmit.emitMessageCreated).not.toHaveBeenCalled()
+      expect(convEmit.emitMessageCreated).toHaveBeenCalledTimes(1)
       expect(ticketEmit.emitTicketReplied).not.toHaveBeenCalled()
     })
   })

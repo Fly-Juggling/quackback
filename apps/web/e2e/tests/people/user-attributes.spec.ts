@@ -7,7 +7,6 @@
 import { randomBytes } from 'node:crypto'
 import { fromUuid } from '@quackback/ids'
 import { test, expect } from '../../support/fixtures'
-import { waitForHydration } from '../../utils/helpers'
 import { supportDb } from '../../support/db'
 import { createRole } from '../../support/access'
 import { expectJson } from '../../support/api-client'
@@ -36,9 +35,7 @@ test(
     const hex = randomBytes(4).toString('hex')
     const admin = await asPerson('admin')
     await admin.goto('/admin/settings/people')
-    const addAttribute = admin.getByRole('button', { name: 'New attribute' })
-    await waitForHydration(addAttribute)
-    await addAttribute.click()
+    await admin.getByRole('button', { name: 'New attribute' }).click()
     const dialog = admin.getByRole('dialog')
     const create = dialog.getByRole('button', { name: 'Create attribute' })
     await expect(create).toBeDisabled()

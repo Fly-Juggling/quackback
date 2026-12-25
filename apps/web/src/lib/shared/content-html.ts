@@ -54,10 +54,9 @@ function escapeText(text: string): string {
  */
 export function generateContentHTML(
   content: JSONContent,
-  emailPreText: (text: string) => string = escapeText,
-  headingIdsFor = createHeadingIds
+  emailPreText: (text: string) => string = escapeText
 ): string {
-  const headingIds = headingIdsFor(collectHeadings(content))
+  const headingIds = createHeadingIds(collectHeadings(content))
 
   function renderNode(node: JSONContent): string {
     if (!node) return ''

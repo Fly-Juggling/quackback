@@ -9,35 +9,6 @@ import 'zod-openapi' // TypeScript type augmentation for .meta()
 import { z } from 'zod'
 import { MAX_MARKDOWN_LENGTH } from '@/lib/shared/markdown-length'
 
-// This checks the format only. The server also parses the principal TypeID.
-export const PrincipalIdSchema = z
-  .string()
-  .length(36)
-  .regex(/^principal_[0-7][0-9a-hjkmnp-tv-z]{25}$/)
-  .meta({ description: 'Principal ID', example: 'principal_01h455vb4pex5vsknk084sn02q' })
-
-export const cursorListParameters = [
-  {
-    name: 'strictCursor',
-    in: 'query',
-    schema: { type: 'boolean', default: false },
-    description:
-      'Return 400 INVALID_CURSOR when a continuation cannot be resolved. By default an unknown ID restarts the list.',
-  },
-  {
-    name: 'cursor',
-    in: 'query',
-    schema: { type: 'string' },
-    description: 'Use meta.pagination.cursor from the last page with the same filters and sort.',
-  },
-  {
-    name: 'limit',
-    in: 'query',
-    schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
-    description: 'Items per page',
-  },
-] as const
-
 /**
  * How an internal note @mentions a teammate, for the note endpoints' docs.
  * Kept in step with the MCP note tool's description.
@@ -157,18 +128,18 @@ export const ValidationErrorSchema = z
     description: 'Request validation failed',
   })
 
-/** 400 for the assign operations, including an unavailable or ineligible teammate. */
+/** 400 for the assign operations, which also refuse an assignee who is not a teammate. */
 export const AssignValidationErrorSchema = z
   .object({
     error: z.object({
       code: z.enum(['VALIDATION_ERROR', 'BAD_REQUEST', 'INVALID_ASSIGNEE']).meta({
         description:
-          'INVALID_ASSIGNEE means the selected person is not an active teammate with permission to view the assigned item. The other codes mean the request was rejected as invalid; read message and details for the reason.',
+          'INVALID_ASSIGNEE means the assignee is not a teammate. The other codes mean the request was rejected as invalid; read message and details for the reason.',
       }),
       message: z.string(),
       details: z.record(z.string(), z.unknown()).optional(),
     }),
   })
   .meta({
-    description: 'Request validation failed, or the assignee cannot receive this assignment',
+    description: 'Request validation failed, or the assignee is not a teammate',
   })

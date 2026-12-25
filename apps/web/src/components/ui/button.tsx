@@ -1,4 +1,3 @@
-import { useHydrated } from './use-hydrated'
 import * as React from 'react'
 import { Button as ButtonPrimitive } from '@base-ui/react/button'
 import { useRender } from '@base-ui/react/use-render'
@@ -87,12 +86,6 @@ function Button({
 }
 
 Button.displayName = 'Button'
-
-/** A click that requires a client handler must not look ready on the server. */
-export function ClientButton(props: ButtonProps) {
-  const ready = useHydrated()
-  return <Button {...props} disabled={props.disabled || !ready} />
-}
 
 const NEW_TAB_MESSAGE = { id: 'common.opensInNewTab', defaultMessage: '(opens in a new tab)' }
 

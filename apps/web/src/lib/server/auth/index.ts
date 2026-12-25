@@ -555,12 +555,11 @@ async function createAuth() {
         if (!user.emailVerified) {
           const { clearUnprovenAccess } = await import('./clear-unproven-access')
           await db.transaction(async (tx) => {
-            // Match account verification and removal. Lock the account before its sessions.
+            await clearUnprovenAccess(tx, user.id as UserId, { keepCredential: true })
             await tx
               .update(userTable)
               .set({ emailVerified: true, updatedAt: new Date() })
               .where(eq(userTable.id, user.id as UserId))
-            await clearUnprovenAccess(tx, user.id as UserId, { keepCredential: true })
           })
           const { reevaluateSegmentsForPerson } =
             await import('@/lib/server/domains/segments/segment-person-change')
@@ -912,10 +911,9 @@ async function createAuth() {
           if (isExistingUser) {
             // SIGN-IN to existing account: transfer anonymous activity to the existing user,
             // then clean up the anonymous user.
-            let merged = false
             if (anonPrincipal) {
               const { mergeAnonymousToIdentified } = await import('./merge-anonymous')
-              merged = await mergeAnonymousToIdentified({
+              await mergeAnonymousToIdentified({
                 anonPrincipalId: anonPrincipal.id as PrincipalId,
                 targetPrincipalId: existingPrincipal.id as PrincipalId,
                 anonUserId,
@@ -926,9 +924,7 @@ async function createAuth() {
 
             log.info(
               { anon_user_id: anonUserId, existing_user_id: newUserId },
-              merged
-                ? 'linked anonymous user to existing account'
-                : 'skipped linking anonymous user to existing account'
+              'linked anonymous user to existing account'
             )
           } else {
             // SIGN-UP (new account): keep the anonymous user, absorb the new

@@ -2,7 +2,6 @@
 import '@testing-library/jest-dom/vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import type { ComponentType, ReactNode } from 'react'
-import { renderToString } from 'react-dom/server'
 import { afterEach, expect, it, vi } from 'vitest'
 
 const search = vi.hoisted(() => ({
@@ -14,8 +13,7 @@ const root = vi.hoisted(() => ({
   brandingRemoved: undefined as true | undefined,
   settings: { name: 'Acme', brandingData: { name: 'Acme', logoUrl: '/acme.png' } },
 }))
-vi.mock('@tanstack/react-router', async (importOriginal) => ({
-  useHydrated: (await importOriginal<typeof import('@tanstack/react-router')>()).useHydrated,
+vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a>,
   useRouteContext: ({ select }: { select: (context: typeof root) => unknown }) => select(root),
   createFileRoute: () => (options: { component: ComponentType }) => ({
@@ -37,22 +35,6 @@ vi.mock('@/lib/shared/parse-invitation-id', () => ({
 import { Route } from '../verify-magic-link'
 
 afterEach(cleanup)
-
-it('only enables Accept invitation after its click handler is ready', async () => {
-  const Page = (Route as unknown as { options: { component: ComponentType } }).options.component
-  const container = document.createElement('div')
-  container.innerHTML = renderToString(<Page />)
-  document.body.append(container)
-  const accept = () => screen.getByRole('button', { name: 'Accept invitation' })
-  try {
-    expect(accept()).toBeDisabled()
-    render(<Page />, { container, hydrate: true })
-    await screen.findByText('Sam invited you to join Acme.')
-    expect(accept()).toBeEnabled()
-  } finally {
-    container.remove()
-  }
-})
 
 it('keeps the invitation page to the workspace, the inviter and the one action', async () => {
   const Page = (Route as unknown as { options: { component: ComponentType } }).options.component

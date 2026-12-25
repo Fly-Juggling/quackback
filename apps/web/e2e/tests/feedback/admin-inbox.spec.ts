@@ -7,7 +7,6 @@
  */
 import type { Page } from '@playwright/test'
 import { test, expect } from '../../support/fixtures'
-import { waitForHydration } from '../../utils/helpers'
 import { callServerFn, personApi, serverFnId } from '../../support/server-fns'
 import { pollFor, supportDb } from '../../support/db'
 import { createRole } from '../../support/access'
@@ -854,15 +853,12 @@ test(
     await admin.route(listUrl, (route) =>
       route.fulfill({ status: 500, contentType: 'text/plain', body: 'Inbox is down' })
     )
-    // Clicking a server-rendered link before hydration loads a new document.
-    // Its server-side list read bypasses the browser's simulated outage.
-    const feedback = admin
+    // The nav link's name grows "N waiting for review" while any post is held.
+    await admin
       .getByRole('navigation')
       .getByRole('link', { name: /^Feedback(\s|$)/ })
       .first()
-    await waitForHydration(feedback)
-    const [outage] = await Promise.all([admin.waitForResponse(listUrl), feedback.click()])
-    expect(outage.status()).toBe(500)
+      .click()
     await expect(admin.getByText('Failed to load feedback')).toBeVisible({ timeout: 15_000 })
     await admin.unroute(listUrl)
     await admin.getByRole('button', { name: 'Try again' }).click()

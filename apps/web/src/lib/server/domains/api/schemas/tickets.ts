@@ -14,12 +14,10 @@ import {
 } from '../openapi'
 import {
   TimestampSchema,
-  cursorListParameters,
   NullableTimestampSchema,
   UnauthorizedErrorSchema,
   NotFoundErrorSchema,
 } from './common'
-import { cursorListErrors, errorResponses } from './errors'
 
 export const TICKET_TYPES = ['customer', 'back_office', 'tracker'] as const
 export const TICKET_CATEGORIES = ['open', 'pending', 'closed'] as const
@@ -124,10 +122,7 @@ const TicketMessageAttachmentSchema = z.object({
 // Ticket message schema (GET /tickets/:id/messages)
 export const TicketMessageSchema = z.object({
   id: TypeIdSchema.meta({ example: 'conversation_msg_01h455vb4pex5vsknk084sn02q' }),
-  ticketId: TypeIdSchema.nullable().meta({
-    example: 'ticket_01h455vb4pex5vsknk084sn02q',
-    description: 'Null for a message on the other side of a paired thread.',
-  }),
+  ticketId: TypeIdSchema.meta({ example: 'ticket_01h455vb4pex5vsknk084sn02q' }),
   senderType: z.enum(['visitor', 'agent', 'system']).meta({
     description: 'Who sent the message',
     example: 'visitor',
@@ -162,7 +157,7 @@ export const TicketMessageSchema = z.object({
 })
 
 // A workspace ticket status (GET /ticket-statuses discovery endpoint, D11).
-export const TicketStatusSchema = z.object({
+const TicketStatusSchema = z.object({
   id: TypeIdSchema.meta({ example: 'ticket_status_01h455vb4pex5vsknk084sn02q' }),
   name: z.string().meta({ example: 'In progress' }),
   slug: z.string().meta({ example: 'in_progress' }),
@@ -253,7 +248,12 @@ registerPath('/tickets', {
         schema: { type: 'string', enum: [...TICKET_SORTS], default: 'recent' },
         description: 'Sort order',
       },
-      ...cursorListParameters,
+      {
+        name: 'limit',
+        in: 'query',
+        schema: { type: 'integer', default: 20, maximum: 100 },
+        description: 'Items per page (max 100)',
+      },
     ],
     responses: {
       200: {
@@ -264,7 +264,10 @@ registerPath('/tickets', {
           },
         },
       },
-      ...cursorListErrors,
+      401: {
+        description: 'Unauthorized',
+        content: { 'application/json': { schema: UnauthorizedErrorSchema } },
+      },
     },
   },
 })
@@ -293,7 +296,10 @@ registerPath('/tickets/{ticketId}', {
           },
         },
       },
-      ...errorResponses(403),
+      401: {
+        description: 'Unauthorized',
+        content: { 'application/json': { schema: UnauthorizedErrorSchema } },
+      },
       404: {
         description: 'Ticket not found',
         content: { 'application/json': { schema: NotFoundErrorSchema } },
@@ -308,7 +314,7 @@ registerPath('/tickets/{ticketId}/messages', {
     tags: ['Tickets'],
     summary: 'List messages in a ticket thread',
     description:
-      'Newest page first, oldest first within each page. Includes the linked customer thread. Internal teammate notes are excluded unless includeInternal=true. Requires a team-role API key.',
+      'Returns a ticket thread oldest-first. Internal teammate notes are excluded unless includeInternal=true. Requires a team-role API key.',
     parameters: [
       {
         name: 'ticketId',
@@ -317,7 +323,6 @@ registerPath('/tickets/{ticketId}/messages', {
         schema: { type: 'string' },
         description: 'Ticket ID',
       },
-      cursorListParameters[0],
       {
         name: 'includeInternal',
         in: 'query',
@@ -333,7 +338,6 @@ registerPath('/tickets/{ticketId}/messages', {
       },
     ],
     responses: {
-      ...cursorListErrors,
       200: {
         description: 'List of messages',
         content: {

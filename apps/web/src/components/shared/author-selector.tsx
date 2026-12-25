@@ -26,7 +26,7 @@ export interface NewAuthor {
 
 interface AuthorSelectorProps {
   value: string
-  onChange: (principalId: string, source: 'select' | 'create') => void
+  onChange: (principalId: string) => void
   /** Display name when no member is selected */
   fallbackName?: string | null
   /** Pre-populated authors not in search results (e.g. external feedback authors). Shown with "New" badge. */
@@ -174,7 +174,7 @@ export function AuthorSelector({
       })
       setCreatedIds((prev) => new Set(prev).add(result.principalId))
       setLocalUsers((prev) => [...prev, result])
-      onChange(result.principalId, 'create')
+      onChange(result.principalId)
       setOpen(false)
     } catch (err) {
       setFormError(
@@ -232,19 +232,7 @@ export function AuthorSelector({
     setMode('edit')
   }
 
-  // Enter in either field bypasses the disabled button. Claim the save
-  // immediately, before the mutation can render its pending state.
-  const saving = useRef(false)
-  const handleFormSubmit = async () => {
-    if (saving.current || isCreating) return
-    saving.current = true
-    try {
-      if (mode === 'edit') await handleEdit()
-      else await handleCreate()
-    } finally {
-      saving.current = false
-    }
-  }
+  const handleFormSubmit = mode === 'edit' ? handleEdit : handleCreate
   const formTitle =
     mode === 'edit'
       ? intl.formatMessage({
@@ -348,7 +336,7 @@ export function AuthorSelector({
                       <button
                         type="button"
                         onClick={() => {
-                          onChange(member.id, 'select')
+                          onChange(member.id)
                           setOpen(false)
                         }}
                         className="flex items-center gap-2 min-w-0 flex-1 text-start"

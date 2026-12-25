@@ -1,16 +1,20 @@
 /**
  * Webhook sink resolver (EVENTING-V2 WO-8a) — the DomainEvent-native port of
- * getWebhookTargets() from targets.ts. Uses the same subscription and board
- * matching, private-comment guard and {type:'webhook', target:{url},
- * config:{webhookId}} target shape. The delivery handler loads the signing
- * secret by id just before sending.
+ * getWebhookTargets() from targets.ts. Behavior-preserving: same active-webhook
+ * cache, same event-type + board-overlap match, same private-comment guard,
+ * same {type:'webhook', target:{url}, config:{webhookId}} target shape (the
+ * signing secret stays out of the payload; the delivery handler decrypts it
+ * just-in-time by id).
  */
 import { db, webhooks, posts, and, eq, isNull } from '@/lib/server/db'
+import { cacheGet, cacheSet, CACHE_KEYS } from '@/lib/server/cache'
 import { getEventDefinition } from '../catalogue'
 import type { SinkResolver } from './registry'
 import type { DomainEvent } from '../envelope'
 import type { HookTarget } from '../hook-types'
 import type { PostId, WebhookId } from '@quackback/ids'
+
+type WebhookRow = typeof webhooks.$inferSelect
 
 /**
  * Board id(s) the event is about, dug from the DomainEvent payload. Merge/unmerge
@@ -78,13 +82,14 @@ function needsBoardLookup(event: DomainEvent): boolean {
   )
 }
 
-// An old read could refill the cache after a new subscription cleared it.
-// The cache itself costs a Postgres query. Read the routing columns directly.
-function loadActiveWebhooks() {
-  return db.query.webhooks.findMany({
-    columns: { id: true, url: true, events: true, boardIds: true },
+async function loadActiveWebhooks(): Promise<WebhookRow[]> {
+  const cached = await cacheGet<WebhookRow[]>(CACHE_KEYS.ACTIVE_WEBHOOKS)
+  if (cached) return cached
+  const rows = await db.query.webhooks.findMany({
     where: and(eq(webhooks.status, 'active'), isNull(webhooks.deletedAt)),
   })
+  await cacheSet(CACHE_KEYS.ACTIVE_WEBHOOKS, rows, 300)
+  return rows
 }
 
 export const webhookResolver: SinkResolver = {

@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const kvSet = vi.fn()
 const dbExecute = vi.fn()
 const ensureWidgetSecret = vi.fn()
-const getWidgetSecret = vi.fn()
 const updateWidgetConfig = vi.fn()
 const getBaseUrl = vi.fn(() => 'https://feedback.example.com/')
 
@@ -11,7 +10,6 @@ vi.mock('@/lib/server/kv/pg-kv', () => ({ kvSet: (...a: unknown[]) => kvSet(...a
 vi.mock('@/lib/server/db', () => ({ db: { execute: (...a: unknown[]) => dbExecute(...a) } }))
 vi.mock('@/lib/server/config', () => ({ getBaseUrl: () => getBaseUrl() }))
 vi.mock('../settings.widget', () => ({
-  getWidgetSecret: () => getWidgetSecret(),
   ensureWidgetSecret: (...a: unknown[]) => ensureWidgetSecret(...a),
   updateWidgetConfig: (...a: unknown[]) => updateWidgetConfig(...a),
 }))
@@ -31,7 +29,6 @@ import {
 beforeEach(() => {
   vi.clearAllMocks()
   ensureWidgetSecret.mockResolvedValue('wgt_mintedsecret')
-  getWidgetSecret.mockResolvedValue('wgt_mintedsecret')
   updateWidgetConfig.mockResolvedValue({ enabled: true })
   dbExecute.mockResolvedValue([{ remaining: 1 }])
 })
@@ -62,7 +59,7 @@ describe('mintWidgetInstallCode', () => {
     expect(minted).toEqual({ code: expect.stringMatching(/^qbi_/) })
     expect(kvSet).toHaveBeenCalledWith(
       widgetInstallPairingKey(hashWidgetInstallCode(minted.code)),
-      { remaining: WIDGET_INSTALL_CODE_MAX_USES, binding: expect.stringMatching(/^[a-f0-9]{64}$/) },
+      { remaining: WIDGET_INSTALL_CODE_MAX_USES },
       WIDGET_INSTALL_CODE_TTL_SECONDS
     )
   })
@@ -82,9 +79,7 @@ describe('consumeWidgetInstallCode', () => {
 
 describe('redeemWidgetInstallCode', () => {
   it('returns instance URL, sdk URL, and signing secret and enables the widget', async () => {
-    const { code } = await mintWidgetInstallCode()
-    dbExecute.mockResolvedValue([kvSet.mock.calls[0]![1]])
-    const result = await redeemWidgetInstallCode(code)
+    const result = await redeemWidgetInstallCode('qbi_ok')
     expect(result).toEqual({
       instanceUrl: 'https://feedback.example.com',
       sdkUrl: 'https://feedback.example.com/api/widget/sdk.js',
@@ -93,16 +88,6 @@ describe('redeemWidgetInstallCode', () => {
     expect(updateWidgetConfig).toHaveBeenCalledWith({ enabled: true })
   })
 
-  it('refuses old, mismatched and unbound codes after a secret changes', async () => {
-    const { code } = await mintWidgetInstallCode()
-    dbExecute.mockResolvedValue([kvSet.mock.calls[0]![1]])
-    await expect(redeemWidgetInstallCode('qbi_wrong')).resolves.toBeNull()
-    getWidgetSecret.mockResolvedValue('wgt_replacement')
-    await expect(redeemWidgetInstallCode(code)).resolves.toBeNull()
-    dbExecute.mockResolvedValue([{ remaining: 1 }])
-    await expect(redeemWidgetInstallCode(code)).resolves.toBeNull()
-    expect(updateWidgetConfig).not.toHaveBeenCalled()
-  })
   it('returns null without enabling when the code is spent or expired', async () => {
     dbExecute.mockResolvedValue([])
     await expect(redeemWidgetInstallCode('qbi_spent')).resolves.toBeNull()

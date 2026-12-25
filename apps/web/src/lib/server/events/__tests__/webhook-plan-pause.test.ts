@@ -24,7 +24,6 @@ vi.mock('@/lib/server/content/ssrf-guard', async (orig) => ({
 }))
 vi.mock('../hook-idempotency', () => ({
   claimHookDelivery: () => h.claim(),
-  hookDeliveryReceipt: vi.fn(async () => undefined),
   releaseHookDelivery: vi.fn(async () => undefined),
   completeHookDelivery: vi.fn(async () => undefined),
   failHookDelivery: vi.fn(async () => undefined),

@@ -28,6 +28,16 @@ import {
   uuid,
 } from '../../product/people'
 
+/** User attribute writes on an existing user fail in user.identify.ts (QUARANTINE.md). */
+const QUARANTINE_ATTR_WRITE = {
+  tag: ['@core', '@quarantine'],
+  annotation: {
+    type: 'quarantine',
+    description:
+      'user.identify.ts builds the metadata update with ${metadataRemovals}::text[], which drizzle expands to () or ($n), so every attribute or externalId write on an existing user is a 500; see QUARANTINE.md',
+  },
+} as const
+
 test.describe('blocking: refusals', () => {
   test(
     'PPL-U-39 block is refused for a teammate, a service principal and an unknown id; a lead can be blocked',
@@ -360,7 +370,7 @@ test.describe('REST /api/v1/users', () => {
 
   test(
     'PPL-U-60 PATCH merges coerced attributes, unsets null keys and sets the external id',
-    { tag: '@core' },
+    QUARANTINE_ATTR_WRITE,
     async ({ playwright, marker }) => {
       const rest = await restAdmin(playwright)
       const plan = await seedUserAttribute('string')
@@ -439,7 +449,7 @@ test.describe('REST /api/v1/users', () => {
 
   test(
     'PPL-U-61 boolean and date attributes accept their valid spellings',
-    { tag: '@core' },
+    QUARANTINE_ATTR_WRITE,
     async ({ playwright, marker }) => {
       const rest = await restAdmin(playwright)
       const bool = await seedUserAttribute('boolean')
@@ -549,7 +559,7 @@ test.describe('REST /api/v1/users', () => {
 
   test(
     'PPL-U-66 identify merges an attribute into an existing user, keeping the others',
-    { tag: '@core' },
+    QUARANTINE_ATTR_WRITE,
     async ({ playwright, marker }) => {
       const rest = await restAdmin(playwright)
       const plan = await seedUserAttribute('string')

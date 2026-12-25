@@ -4,6 +4,7 @@ import { ValidationError } from '@/lib/shared/errors'
 
 const mockEntryFindFirst = vi.fn()
 const mockUpdateSet = vi.fn()
+const mockUpdateWhere = vi.fn()
 const mockChangelogEntryPostsFindMany = vi.fn()
 
 vi.mock('@/lib/server/db', async (importOriginal) => ({
@@ -28,7 +29,7 @@ vi.mock('@/lib/server/db', async (importOriginal) => ({
     update: () => ({
       set: (values: unknown) => {
         mockUpdateSet(values)
-        return { where: () => ({ returning: async () => [{ notifiedAt: null }] }) }
+        return { where: (...args: unknown[]) => mockUpdateWhere(...args) }
       },
     }),
     delete: () => ({ where: vi.fn().mockResolvedValue(undefined) }),

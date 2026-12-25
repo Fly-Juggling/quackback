@@ -53,9 +53,10 @@ interface SupportWorkerFixtures {
 export const test = base.extend<SupportFixtures, SupportWorkerFixtures>({
   // Local only: E2E_RECORD_VIDEO=1 films the built-in page as well as asPerson's windows.
   video: process.env.E2E_RECORD_VIDEO ? { mode: 'on', size: { width: 1600, height: 1000 } } : 'off',
-  launchOptions: process.env.E2E_RECORD_VIDEO
-    ? { slowMo: Number(process.env.E2E_SLOW_MO ?? 1200) }
-    : {},
+  launchOptions: [
+    process.env.E2E_RECORD_VIDEO ? { slowMo: Number(process.env.E2E_SLOW_MO ?? 1200) } : {},
+    { scope: 'worker', option: true },
+  ],
   people: [
     async ({}, use) => {
       await use(JSON.parse(readFileSync(SEEDED_PEOPLE_FILE, 'utf8')) as SeededPeople)

@@ -6,11 +6,11 @@ import { ComposerAttachmentTray } from '../composer-attachment-tray'
 import type { ComposerAttachmentItem } from '@/lib/client/hooks/use-conversation-composer-attachments'
 
 const open = vi.fn()
-vi.mock('@/components/shared/files/use-file-viewer', () => ({
+vi.mock('@/components/shared/files/file-viewer-context', () => ({
   useFileViewer: () => ({ open }),
 }))
 
-function render(node: React.ReactNode, messages: Record<string, string> = {}, locale = 'en') {
+function render(node: React.ReactNode, messages: Record<string, string> = {}, locale = 'en-US') {
   return rtlRender(
     <IntlProvider locale={locale} messages={messages}>
       {node}

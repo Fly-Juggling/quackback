@@ -532,9 +532,7 @@ test.describe('assigning by hand', () => {
       })
       expect(res.ok).toBe(false)
       expect(res.code).toBe('INVALID_ASSIGNEE')
-      expect(res.error).toContain(
-        'Choose an active team member who can view assigned conversations'
-      )
+      expect(res.error).toContain('Can only assign to a team member')
       expect((await conversationState(conversationId)).assignedAgent).toBeNull()
       expect(await assignmentNotices(conversationId)).toEqual([])
     }

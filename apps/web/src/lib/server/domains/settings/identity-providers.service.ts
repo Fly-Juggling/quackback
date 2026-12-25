@@ -14,7 +14,6 @@
  * the pattern in `settings.service.ts` (verified-domain CRUD).
  */
 
-import { DEFAULT_PROVISION_ROLE } from '@/lib/shared/sso-mapping-preview'
 import type { Role } from '@/lib/shared/roles'
 import {
   db,
@@ -38,13 +37,12 @@ import {
   mappingSaveRisks,
   mappingWouldStripUnsupported,
   roleRuleGrantsToCheck,
-  roleRulePresetsToCheck,
-  roleSectionChanged,
   storedJsonEqual,
   type ClaimMappingOperation,
   type RoleRuleGrantCheck,
 } from '@/lib/shared/sso-claim-mapping-edit'
 import { logger } from '@/lib/server/logger'
+import { isPlainRecord } from '@/lib/shared/record'
 import { getPublicUrlOrNull } from '@/lib/server/storage/s3'
 import { absolutizeOffHostAssetUrl } from '@/lib/server/storage/asset-url'
 import {
@@ -649,26 +647,6 @@ export async function upsertIdentityProvider(
           input.autoProvisionRole !== undefined
             ? input.autoProvisionRole
             : existing.autoProvisionRole
-        // Switching issuers or enabling a provider can put a new population
-        // in reach of every rule. A role edit can expose the fallback too.
-        const freshBinding =
-          connectionAffectingChange(input, existing) ||
-          (!existing.enabled && willBeEnabled) ||
-          (!existing.autoCreateUsers && input.autoCreateUsers === true)
-        const defaultChanges = existing.autoProvisionRole !== nextDefault
-        if (
-          freshBinding ||
-          defaultChanges ||
-          roleSectionChanged(existing.claimMapping, nextMapping)
-        ) {
-          await runRoleGrantCheck(
-            freshBinding ? null : nextMapping,
-            nextMapping,
-            input.checkRoleGrants,
-            tx,
-            nextDefault ?? DEFAULT_PROVISION_ROLE
-          )
-        }
         if (
           !storedJsonEqual(existing.claimMapping, nextMapping) ||
           existing.autoProvisionRole !== nextDefault
@@ -692,21 +670,8 @@ export async function upsertIdentityProvider(
           .where(eq(identityProvider.id, existing.id))
           .returning()
       } else {
-        const grants = await runRoleGrantCheck(
-          null,
-          input.claimMapping,
-          input.checkRoleGrants,
-          tx,
-          input.autoProvisionRole ?? DEFAULT_PROVISION_ROLE
-        )
-        if (
-          mappingSaveRisks(null, input.claimMapping, grants).hasAdminRules &&
-          !input.acknowledgeAdminRules
-        ) {
-          throw new ValidationError(
-            'MAPPING_ADMIN_ACK_REQUIRED',
-            'Saving admin role rules requires explicit acknowledgement.'
-          )
+        if (input.claimMapping) {
+          await runRoleGrantCheck(null, input.claimMapping, input.checkRoleGrants, tx)
         }
         // Insert: omit `id` so the typeIdWithDefault column generates it.
         ;[row] = await tx
@@ -1034,15 +999,10 @@ async function runRoleGrantCheck(
   before: unknown,
   after: unknown,
   check: RoleRuleGrantCheck | undefined,
-  tx: Transaction,
-  defaultGrant?: Role
+  tx: Transaction
 ): Promise<{ adminTierRoleIds: ReadonlySet<string> }> {
-  if (check) return check(before, after, tx, defaultGrant)
-  if (
-    (defaultGrant && defaultGrant !== 'user') ||
-    roleRulePresetsToCheck(before, after).length > 0 ||
-    roleRuleGrantsToCheck(before, after).length > 0
-  ) {
+  if (check) return check(before, after, tx)
+  if (roleRuleGrantsToCheck(before, after).length > 0) {
     throw new ForbiddenError('GRANT_CEILING', 'Assigner permission set is required')
   }
   return { adminTierRoleIds: new Set() }
@@ -1080,14 +1040,7 @@ export async function saveIdentityProviderClaimMapping(
         )
       }
       const next = applyClaimMappingEdits(existing.claimMapping, args.operations)
-      const changedRoles = roleSectionChanged(existing.claimMapping, next)
-      const grants = await runRoleGrantCheck(
-        existing.claimMapping,
-        next,
-        args.checkRoleGrants,
-        tx,
-        changedRoles ? (existing.autoProvisionRole ?? DEFAULT_PROVISION_ROLE) : undefined
-      )
+      const grants = await runRoleGrantCheck(existing.claimMapping, next, args.checkRoleGrants, tx)
       const risks = mappingSaveRisks(existing.claimMapping, next, grants)
       if (risks.identifierChanged && !args.acknowledgeIdentifierChange) {
         throw new ValidationError(
@@ -1101,7 +1054,8 @@ export async function saveIdentityProviderClaimMapping(
           'Saving admin role rules requires explicit acknowledgement.'
         )
       }
-      if (changedRoles) {
+      const roleSection = (m: unknown) => (isPlainRecord(m) ? m.role : undefined)
+      if (!storedJsonEqual(roleSection(existing.claimMapping), roleSection(next))) {
         await refuseSyncLockout(id, next, existing.autoProvisionRole, tx)
       }
       const restamp =

@@ -1,16 +1,7 @@
 'use client'
 
 import { useIntl, FormattedMessage } from 'react-intl'
-import {
-  Suspense,
-  memo,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useCallback,
-  useMemo,
-  useSyncExternalStore,
-} from 'react'
+import { Suspense, memo, useState, useCallback, useSyncExternalStore } from 'react'
 import { useKeyboardSubmit } from '@/lib/client/hooks/use-keyboard-submit'
 import { CustomerContextPanel } from '@/components/admin/feedback/customer-context-panel'
 import { ModalFooter } from '@/components/shared/modal-footer'
@@ -168,7 +159,6 @@ export const PostModalContent = memo(function PostModalContent({
   // The post's files, edited with the words: loaded for a post that has files,
   // or once one is picked.
   const attach = useAttachFiles(post.attachments)
-  const [mediaPending, setMediaPending] = useState(false)
 
   // UI state
   const [isUpdating, setIsUpdating] = useState(false)
@@ -210,21 +200,7 @@ export const PostModalContent = memo(function PostModalContent({
   const navigationContext = useNavigationContext(post.id)
 
   // Mutations
-  // The form resets from the detail query. Rolling back an optimistic edit
-  // there would replace a draft the author still needs to retry.
-  // Closing and reopening the modal drops the local mutation observer,
-  // but an earlier save can still replace the details for this post.
-  const saveKey = useMemo(() => ['inbox', 'save-post', post.id] as const, [post.id])
-  const updatePost = useUpdatePost({ optimisticDetail: false, mutationKey: saveKey })
-  const subscribeToMutations = useCallback(
-    (onChange: () => void) => queryClient.getMutationCache().subscribe(onChange),
-    [queryClient]
-  )
-  const saving = useSyncExternalStore(
-    subscribeToMutations,
-    () => queryClient.isMutating({ mutationKey: saveKey }) > 0,
-    () => false
-  )
+  const updatePost = useUpdatePost()
   const updateTags = useUpdatePostTags()
   const pinComment = usePinComment({ postId: post.id as PostId })
   const unpinComment = useUnpinComment({ postId: post.id as PostId })
@@ -429,15 +405,6 @@ export const PostModalContent = memo(function PostModalContent({
     setContentMarkdown(document.markdown())
   }, [])
 
-  // A save can finish after Next, closing, or reopening the same post. The
-  // URL modal's close callback always acts on the currently visible post.
-  const editSession = useRef(0)
-  useLayoutEffect(() => {
-    return () => {
-      editSession.current++
-    }
-  }, [post.id])
-
   const handleSubmit = async () => {
     if (!title.trim()) {
       toast.error(
@@ -449,9 +416,7 @@ export const PostModalContent = memo(function PostModalContent({
       return
     }
 
-    if (queryClient.isMutating({ mutationKey: saveKey }) || attach.holdSubmit || mediaPending)
-      return
-    const session = editSession.current
+    if (attach.holdSubmit) return
     try {
       await updatePost.mutateAsync({
         postId: post.id as PostId,
@@ -466,10 +431,10 @@ export const PostModalContent = memo(function PostModalContent({
           defaultMessage: 'Post updated',
         })
       )
-      if (session === editSession.current) onClose()
+      onClose()
     } catch (err) {
       const refusal = attachmentRefusalCodeOf(err)
-      if (refusal && session === editSession.current) {
+      if (refusal) {
         attach.setRefusal(refusal)
         return
       }
@@ -629,13 +594,12 @@ export const PostModalContent = memo(function PostModalContent({
                 })}
                 maxLength={200}
                 autoFocus
-                disabled={saving}
+                disabled={updatePost.isPending}
                 className="w-full bg-transparent border-0 outline-none text-2xl font-semibold text-foreground placeholder:text-muted-foreground/60 placeholder:font-normal caret-primary mb-4"
               />
 
               {/* Rich text editor */}
               <RichTextEditor
-                parentHandlesModEnter
                 value={contentJson || ''}
                 onDocumentChange={handleContentChange}
                 placeholder={intl.formatMessage({
@@ -643,7 +607,7 @@ export const PostModalContent = memo(function PostModalContent({
                   defaultMessage: 'Add more details… Type / for commands',
                 })}
                 minHeight="200px"
-                disabled={saving}
+                disabled={updatePost.isPending}
                 borderless
                 toolbarPosition="bottom"
                 features={{
@@ -662,7 +626,6 @@ export const PostModalContent = memo(function PostModalContent({
                 }}
                 onImageUpload={uploadMedia}
                 onVideoUpload={uploadMedia}
-                onMediaPendingChange={setMediaPending}
               />
 
               <AttachFilesField
@@ -671,7 +634,11 @@ export const PostModalContent = memo(function PostModalContent({
                 initial={post.attachments}
                 className="mt-2"
               />
-              <AttachFilesButton control={attach} disabled={saving} className="mt-1" />
+              <AttachFilesButton
+                control={attach}
+                disabled={updatePost.isPending}
+                className="mt-1"
+              />
 
               {!hasSidebar && linkedItems}
               {/* AI section — summary + similar posts */}
@@ -823,7 +790,7 @@ export const PostModalContent = memo(function PostModalContent({
       <ModalFooter
         onCancel={onClose}
         submitLabel={
-          saving
+          updatePost.isPending
             ? intl.formatMessage({
                 id: 'admin.feedback.postModal.saving',
                 defaultMessage: 'Saving…',
@@ -833,10 +800,10 @@ export const PostModalContent = memo(function PostModalContent({
                 defaultMessage: 'Save changes',
               })
         }
-        isPending={saving}
+        isPending={updatePost.isPending}
         submitType="button"
         onSubmit={handleSubmit}
-        submitDisabled={!hasChanges || attach.holdSubmit || mediaPending}
+        submitDisabled={!hasChanges || attach.holdSubmit}
       />
 
       {/* Delete confirmation dialog */}

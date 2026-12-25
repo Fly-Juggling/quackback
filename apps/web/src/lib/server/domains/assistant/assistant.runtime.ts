@@ -14,11 +14,6 @@ import type { Actor } from '@/lib/server/policy/types'
  */
 import { parsePartialJSON, maxIterations, type StreamChunk } from '@tanstack/ai'
 import { z } from 'zod'
-import {
-  hasAnswerText,
-  mapSourceMarkers,
-  normalizeSourceLinks,
-} from '@/lib/shared/assistant/answer-markdown'
 import { config } from '@/lib/server/config'
 import { db, conversations, principal, eq } from '@/lib/server/db'
 import type { Executor } from '@/lib/server/domains/principals/principal.factory'
@@ -417,7 +412,7 @@ export function validateAssistantCompletion(final: unknown): asserts final is As
   const parsedResult = assistantOutputSchema.safeParse(final)
   if (!parsedResult.success) throw new AssistantCompletionError('non_conformant_output')
 
-  if (!hasAnswerText(normalizeSourceLinks(parsedResult.data.text))) {
+  if (parsedResult.data.text.trim().length === 0) {
     throw new AssistantCompletionError('empty_terminal_reply')
   }
 }
@@ -568,8 +563,6 @@ function parseAttemptCitations(
  * merged), removing markers whose source didn't survive. The widget renders each
  * surviving `[n]` as a numbered dot bound to `citations[n-1]`. Text with no
  * markers is returned as-is — grounding still shows via the sources trace.
- * Code is left exactly as written, matching the renderer, which never draws a
- * dot inside code.
  */
 export function relinkCitations(
   text: string,
@@ -584,10 +577,12 @@ export function relinkCitations(
     const target = finalIndexById.get(c.id)
     if (target != null) remap.set(i + 1, target)
   })
-  return mapSourceMarkers(normalizeSourceLinks(text), (n) => {
-    const mapped = remap.get(n)
-    return mapped != null ? `[${mapped}]` : ''
-  }).trimEnd()
+  return text
+    .replace(/\[(\d+)\]/g, (_m, n) => {
+      const mapped = remap.get(Number(n))
+      return mapped != null ? `[${mapped}]` : ''
+    })
+    .trimEnd()
 }
 
 /**
@@ -1301,7 +1296,6 @@ ${runtimeConfig.config.agents.workspace.instructions}`)
       configRevision: runtimeConfig.revision,
     })
 
-    let sendText = input.onTextDelta
     const outcome = await runSynthesis<never, AssistantToolContext>({
       model,
       systemPrompts,
@@ -1328,7 +1322,7 @@ ${runtimeConfig.config.agents.workspace.instructions}`)
       // converted into a canned Quackback AI message.
       onFailure: 'throw',
       signal: input.signal,
-      onTextDelta: input.onTextDelta && ((delta) => sendText?.(delta)),
+      onTextDelta: input.onTextDelta,
       onActivity: input.onActivity,
       wireSink: input.wireSink,
       usageLogParams: {
@@ -1374,7 +1368,7 @@ ${runtimeConfig.config.agents.workspace.instructions}`)
         // (analytics/copilot-usage.ts), never duplicated into this
         // privacy-minimal trace.
         const citedSources = assembleCitations(
-          toolContext.ledger.articleReferences.resolve(parseAttemptCitations(attempt.final)),
+          parseAttemptCitations(attempt.final),
           toolContext.ledger.sources
         ).map((c) => ({ type: c.type, id: c.id }))
         return {
@@ -1422,9 +1416,6 @@ ${runtimeConfig.config.agents.workspace.instructions}`)
         toolContext.ledger.proposedActions.push(...filed)
       },
       onRetry: (_attempt, error) => {
-        // Slack cannot replace an already streamed opening. Send the next
-        // attempt once, when the final text is available to the handler.
-        if (surface === 'slack') sendText = undefined
         if (
           error instanceof AssistantCompletionError &&
           !systemPrompts.includes(ASSISTANT_STRUCTURAL_REPAIR_PROMPT)
@@ -1442,7 +1433,7 @@ ${runtimeConfig.config.agents.workspace.instructions}`)
       throw new AssistantCompletionError('non_conformant_output')
     }
     const parsed = parsedResult.data
-    if (surface === 'slack' && !hasAnswerText(normalizeSourceLinks(parsed.text))) {
+    if (surface === 'slack' && parsed.text.trim().length === 0) {
       return {
         status: 'suppressed',
         reason: 'not_addressed',
@@ -1452,10 +1443,9 @@ ${runtimeConfig.config.agents.workspace.instructions}`)
     // Honest inability never dresses itself in sources: dropping the cited ids
     // up front also makes relinkCitations strip their inline markers, so an
     // "I can't help" reply renders without source chips.
-    const modelCitations = toolContext.ledger.articleReferences.resolve(parsed.citations)
     const citations = toolContext.ledger.inabilityReport
       ? []
-      : assembleCitations(modelCitations, toolContext.ledger.sources)
+      : assembleCitations(parsed.citations, toolContext.ledger.sources)
     // Operational decisions come exclusively from tool calls. This compatibility
     // projection lets existing consumers render the handoff state; the model's
     // final object contains no action field.
@@ -1479,7 +1469,7 @@ ${runtimeConfig.config.agents.workspace.instructions}`)
         : {}),
     }
     const delivered = {
-      text: relinkCitations(parsed.text, modelCitations, citations),
+      text: relinkCitations(parsed.text, parsed.citations, citations),
       // Quackback AI's self-classification (copilot surface only); every other surface
       // omits it, and so does a model that didn't bother — both land on the
       // customer-safe default, so this never demotes a widget reply.

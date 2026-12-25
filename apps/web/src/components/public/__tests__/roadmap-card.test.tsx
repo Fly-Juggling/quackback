@@ -6,7 +6,7 @@
  * both render from the post data passed in, next to each other.
  */
 import { describe, expect, it, afterEach, vi } from 'vitest'
-import { render, screen, cleanup } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { IntlProvider } from 'react-intl'
 
 vi.mock('@tanstack/react-router', () => ({
@@ -40,10 +40,30 @@ vi.mock('@/lib/client/hooks/use-post-translations', () => ({
   },
 }))
 
+const vote = vi.hoisted(() => ({ handleVote: vi.fn(), openAuth: vi.fn() }))
+vi.mock('@/lib/client/hooks/use-post-vote', () => ({
+  usePostVote: ({ voteCount }: { voteCount: number }) => ({
+    voteCount,
+    hasVoted: false,
+    isPending: false,
+    handleVote: vote.handleVote,
+  }),
+}))
+vi.mock('@/lib/client/hooks/use-ensure-anon-session', () => ({
+  useEnsureAnonSession: () => async () => true,
+}))
+vi.mock('@/components/auth/auth-popover-context', () => ({
+  useAuthPopover: () => ({ openAuthPopover: vote.openAuth }),
+}))
+
 import { RoadmapCard } from '../roadmap-card'
+
+const renderCard = (card: React.ReactElement) =>
+  render(<IntlProvider locale="en">{card}</IntlProvider>)
 
 afterEach(() => {
   cleanup()
+  vi.clearAllMocks()
   translation.on = false
   translation.title = null
   translation.asked = []
@@ -51,7 +71,7 @@ afterEach(() => {
 
 describe('RoadmapCard', () => {
   it('renders the vote count and comment count side by side', () => {
-    render(
+    renderCard(
       <RoadmapCard
         id="post_1"
         title="Add dark mode"
@@ -66,7 +86,7 @@ describe('RoadmapCard', () => {
   })
 
   it('omits the comment count indicator when there are no comments', () => {
-    render(
+    renderCard(
       <RoadmapCard
         id="post_2"
         title="Add light mode"
@@ -77,6 +97,46 @@ describe('RoadmapCard', () => {
     )
 
     expect(screen.queryByTestId('roadmap-card-comment-count')).not.toBeInTheDocument()
+  })
+})
+
+describe('RoadmapCard voting', () => {
+  const card = (props: Partial<React.ComponentProps<typeof RoadmapCard>> = {}) => (
+    <RoadmapCard
+      id="post_5"
+      title="Vote on me"
+      voteCount={5}
+      commentCount={0}
+      board={{ slug: 'general', name: 'General' }}
+      {...props}
+    />
+  )
+
+  it('votes from the card, with the button outside the link to the post', async () => {
+    renderCard(card({ canVote: true }))
+    const button = screen.getByTestId('vote-button')
+    expect(button.closest('a')).toBeNull()
+    expect(screen.getByText('Vote on me').closest('a')).not.toBeNull()
+    fireEvent.click(button)
+    await vi.waitFor(() => expect(vote.handleVote).toHaveBeenCalledTimes(1))
+  })
+
+  it('asks a signed-out viewer who may not vote to sign in', () => {
+    renderCard(card())
+    fireEvent.click(screen.getByTestId('vote-button'))
+    expect(vote.openAuth).toHaveBeenCalledWith({ mode: 'login' })
+    expect(vote.handleVote).not.toHaveBeenCalled()
+  })
+
+  it('takes no vote from a signed-in viewer the board denies, or on a read-only board', () => {
+    renderCard(card({ isAuthenticated: true }))
+    fireEvent.click(screen.getByTestId('vote-button'))
+    cleanup()
+    renderCard(card({ canVote: true, votingClosed: true }))
+    expect(screen.getByTestId('vote-button').tagName).toBe('DIV')
+    fireEvent.click(screen.getByTestId('vote-button'))
+    expect(vote.handleVote).not.toHaveBeenCalled()
+    expect(vote.openAuth).not.toHaveBeenCalled()
   })
 })
 
@@ -101,7 +161,7 @@ describe('RoadmapCard translation', () => {
   })
 
   it('asks nothing and shows the original when posts are not translated', () => {
-    render(
+    renderCard(
       <RoadmapCard
         id="post_4"
         title="Dunkelmodus"

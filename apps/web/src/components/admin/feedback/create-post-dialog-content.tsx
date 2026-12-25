@@ -1,6 +1,6 @@
 import { errorText } from '@/lib/client/error-text'
 import { FormattedMessage, useIntl } from 'react-intl'
-import { useState, useCallback, useRef, lazy, Suspense } from 'react'
+import { useState, useCallback, lazy, Suspense } from 'react'
 import { useKeyboardSubmit } from '@/lib/client/hooks/use-keyboard-submit'
 import { ModalFooter } from '@/components/shared/modal-footer'
 import { useForm, Controller } from 'react-hook-form'
@@ -75,15 +75,7 @@ export function CreatePostDialogContent({
   const [contentJson, setContentJson] = useState<JSONContent | null>(null)
 
   const { upload: uploadMedia } = usePostMediaUpload()
-  const [authorChoice, setAuthorChoice] = useState({ principalId: currentUser.principalId })
-  const authorPrincipalId = authorChoice.principalId
-  const chooseAuthor = (principalId: string, source: 'select' | 'create') => {
-    // A pending creation keeps the callback from when it started. Even
-    // reselecting the same author is a new choice that should win.
-    setAuthorChoice((latest) =>
-      source === 'create' && latest !== authorChoice ? latest : { principalId }
-    )
-  }
+  const [authorPrincipalId, setAuthorPrincipalId] = useState(currentUser.principalId)
   const createPostMutation = useCreatePost()
   const createUserMutation = useCreatePortalUser()
   const updateUserMutation = useUpdatePortalUser()
@@ -125,13 +117,9 @@ export function CreatePostDialogContent({
   )
 
   const attach = useAttachFiles()
-  const [mediaPending, setMediaPending] = useState(false)
 
-  // The shortcut can submit again before the button reflects the pending save.
-  const creating = useRef(false)
   const handleSubmit = form.handleSubmit((data) => {
-    if (creating.current || attach.holdSubmit || mediaPending) return
-    creating.current = true
+    if (attach.holdSubmit) return
     createPostMutation.mutate(
       {
         title: data.title,
@@ -149,10 +137,7 @@ export function CreatePostDialogContent({
           setOpen(false)
           onPostCreated?.()
         },
-        onError: (err) => {
-          creating.current = false
-          attach.setRefusal(attachmentRefusalCodeOf(err))
-        },
+        onError: (err) => attach.setRefusal(attachmentRefusalCodeOf(err)),
       }
     )
   })
@@ -226,7 +211,6 @@ export function CreatePostDialogContent({
                           }
                         >
                           <LazyRichTextEditor
-                            parentHandlesModEnter
                             value={contentJson || ''}
                             onDocumentChange={handleContentChange}
                             placeholder={intl.formatMessage({
@@ -252,7 +236,6 @@ export function CreatePostDialogContent({
                             }}
                             onImageUpload={uploadMedia}
                             onVideoUpload={uploadMedia}
-                            onMediaPendingChange={setMediaPending}
                           />
                         </Suspense>
                       </FormControl>
@@ -292,7 +275,7 @@ export function CreatePostDialogContent({
                   </div>
                   <AuthorSelector
                     value={authorPrincipalId}
-                    onChange={chooseAuthor}
+                    onChange={setAuthorPrincipalId}
                     fallbackName={currentUser.name}
                     onCreateUser={handleCreateUser}
                     onEditUser={handleEditUser}
@@ -460,7 +443,7 @@ export function CreatePostDialogContent({
             <div className="flex flex-wrap items-center gap-3">
               <AuthorSelector
                 value={authorPrincipalId}
-                onChange={chooseAuthor}
+                onChange={setAuthorPrincipalId}
                 fallbackName={currentUser.name}
                 onCreateUser={handleCreateUser}
                 onEditUser={handleEditUser}
@@ -603,7 +586,7 @@ export function CreatePostDialogContent({
                   })
             }
             isPending={createPostMutation.isPending}
-            submitDisabled={attach.holdSubmit || mediaPending}
+            submitDisabled={attach.holdSubmit}
             hintAction={intl.formatMessage({
               id: 'admin.feedback.createPost.hintToCreate',
               defaultMessage: 'to create',

@@ -186,8 +186,7 @@ export const fetchMergePreviewFn = createServerFn({ method: 'GET' })
     const result = await previewMergedPost(
       data.canonicalPostId as PostId,
       data.duplicatePostId as PostId,
-      auth.principal.id,
-      auth.permissions
+      auth.principal.id
     )
 
     // Serialize dates for transport (matching fetchPostWithDetails pattern)

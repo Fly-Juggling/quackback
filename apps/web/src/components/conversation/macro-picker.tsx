@@ -9,7 +9,6 @@ import { useOptionalIntl } from '@/components/ui/use-optional-intl'
 import { memo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { toastError } from '@/lib/client/error-notice'
 import { ChatBubbleBottomCenterTextIcon } from '@heroicons/react/24/solid'
 import type { ConversationId } from '@quackback/ids'
 import { macrosQuery } from '@/lib/client/queries/macros'
@@ -85,9 +84,8 @@ export const MacroPicker = memo(function MacroPicker({
         )
         onApplied?.()
       }
-    } catch (error) {
-      toastError(
-        error,
+    } catch {
+      toast.error(
         intl.formatMessage({
           id: 'admin.inbox.macroPicker.failedToApplyMacro',
           defaultMessage: 'Failed to apply macro',

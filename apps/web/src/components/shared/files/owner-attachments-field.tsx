@@ -8,7 +8,7 @@
  * Each ready file is reported up by id; a file still uploading holds the
  * composer's submit, and a failed one stays on its tile and is never sent.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { useIntl } from 'react-intl'
 import { ComposerAttachmentTray } from '@/components/shared/composer-attachment-tray'
 import {
@@ -40,7 +40,7 @@ export interface OwnerAttachmentsFieldProps {
   /** The files an edit opens with. */
   initial?: ConversationAttachment[] | null
   picked: PickedFiles | null
-  onChange: (state: OwnerAttachmentsState, stagedSeq?: number) => void
+  onChange: (state: OwnerAttachmentsState) => void
   /** The server's refusal of the last submit, worded under the files. */
   refusal?: AttachmentRefusalCode | null
   /** Drop every picked file (offered when the tray itself cannot load). */
@@ -92,43 +92,32 @@ export function OwnerAttachmentsTray({
   const { items, attachments, addFiles, remove, retry, restore, uploading, hasErrors } =
     useConversationComposerAttachments(upload)
 
-  // Until restore takes effect, the empty tray is not a request to remove
-  // the existing files. Report the original set for that first render.
+  // The files an edit opens with, once.
   const initialRef = useRef(initial)
-  const [openingFiles, setOpeningFiles] = useState(initial?.length ? initial : null)
   useEffect(() => {
-    if (!openingFiles) return
-    restore(openingFiles)
-    setOpeningFiles(null)
-  }, [openingFiles, restore])
+    if (initialRef.current?.length) restore(initialRef.current)
+  }, [restore])
 
   // Each pick is added once, in order.
   const lastSeq = useRef(0)
-  const [stagedSeq, setStagedSeq] = useState(0)
   useEffect(() => {
     if (!picked || picked.seq === lastSeq.current) return
     lastSeq.current = picked.seq
     void addFiles(picked.files)
-    // Report this pick with the render that includes its upload state.
-    // The current effect still sees the previous files.
-    setStagedSeq(picked.seq)
   }, [picked, addFiles])
 
-  const ids = idsOf(openingFiles ?? attachments).join(',')
+  const ids = idsOf(attachments).join(',')
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
   useEffect(() => {
     const fileIds = ids ? ids.split(',') : []
-    onChangeRef.current(
-      {
-        attachments: fileIds.map((fileId) => ({ fileId })),
-        uploading,
-        hasErrors,
-        changed: ids !== idsOf(initialRef.current).join(','),
-      },
-      stagedSeq
-    )
-  }, [ids, uploading, hasErrors, stagedSeq])
+    onChangeRef.current({
+      attachments: fileIds.map((fileId) => ({ fileId })),
+      uploading,
+      hasErrors,
+      changed: ids !== idsOf(initialRef.current).join(','),
+    })
+  }, [ids, uploading, hasErrors])
 
   return (
     <div className={className}>

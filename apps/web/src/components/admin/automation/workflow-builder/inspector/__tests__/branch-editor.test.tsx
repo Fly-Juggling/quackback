@@ -12,7 +12,6 @@ import { cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { englishIntl as intl, renderInEnglish } from '@/test/english-intl'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { WorkflowEntitiesProvider } from '../../entities'
-import { appendPath } from '../../paths'
 import { BranchEditor } from '../branch-editor'
 import { createStep, newTree, type TreeStep } from '../../../workflow-graph'
 
@@ -45,26 +44,8 @@ type BranchStep = Extract<TreeStep, { kind: 'branch' }>
 
 function StatefulEditor({ initial }: { initial: BranchStep }) {
   const [step, setStep] = useState<TreeStep>(initial)
-  const [pathKey, setPathKey] = useState<string>()
   if (step.kind !== 'branch') throw new Error('expected branch')
-  return (
-    <>
-      <output data-testid="keys">{step.paths.map((p) => p.key).join(',')}</output>
-      <BranchEditor
-        step={step}
-        onChange={setStep}
-        location={{ path: [] }}
-        pathKey={pathKey}
-        onSelect={(_, key) => setPathKey(key)}
-        onAddPath={(current, otherwise) => {
-          const { next, key } = appendPath(current, intl, otherwise)
-          setStep(next)
-          setPathKey(key)
-        }}
-        onInsert={vi.fn()}
-      />
-    </>
-  )
+  return <BranchEditor step={step} onChange={setStep} />
 }
 
 function freshStep(): BranchStep {
@@ -84,76 +65,78 @@ function renderEditor(initial: BranchStep) {
 }
 
 describe('BranchEditor', () => {
-  it('keeps the final Otherwise path unconditional and last', () => {
+  it('starts with the default two no-condition paths', () => {
     renderEditor(freshStep())
-    expect(screen.queryByText('Add an Otherwise path')).toBeNull()
-    fireEvent.click(screen.getByText('Otherwise'))
-    expect(screen.queryByLabelText('Move path up')).toBeNull()
-    expect(screen.queryByLabelText('Move path down')).toBeNull()
-    expect(screen.queryByText('Runs when')).toBeNull()
-    expect(screen.getByText('Path 2 of 2')).toBeInTheDocument()
+    expect(screen.getByText(/A · Path 1/)).toBeInTheDocument()
+    expect(screen.getByText(/B · Path 2/)).toBeInTheDocument()
   })
 
-  it('inserts a new condition before Otherwise and opens the new path', () => {
+  it('adds a path', () => {
     renderEditor(freshStep())
     fireEvent.click(screen.getByText('Add path'))
-    expect(screen.getByTestId('keys')).toHaveTextContent('Path 1,Path 2,Otherwise')
-    expect(screen.getByText('Path 2 of 3')).toBeInTheDocument()
-    expect(screen.getByLabelText('Move path down')).toBeDisabled()
+    expect(screen.getByText(/C · Path 3/)).toBeInTheDocument()
   })
 
-  it('swaps adjacent paths while keeping the selected path open', () => {
-    renderEditor(appendPath(freshStep(), intl).next)
-    fireEvent.click(screen.getAllByText('Choose a condition')[0]!)
-    fireEvent.click(screen.getByLabelText('Move path down'))
-    expect(screen.getByTestId('keys')).toHaveTextContent('Path 2,Path 1,Otherwise')
-    expect(screen.getByText('Path 2 of 3')).toBeInTheDocument()
-    expect(screen.getByLabelText('Move path down')).toBeDisabled()
-    fireEvent.click(screen.getByLabelText('Move path up'))
-    expect(screen.getByTestId('keys')).toHaveTextContent('Path 1,Path 2,Otherwise')
-  })
-
-  it('does not move a condition outside the available slots', () => {
+  it('reorders paths with the up/down buttons (adjacent swap via arrayMove)', () => {
     renderEditor(freshStep())
-    fireEvent.click(screen.getByText('Choose a condition'))
-    expect(screen.queryByText(/everything matches/)).toBeNull()
-    expect(screen.getByLabelText('Choose a field')).toBeTruthy()
-    expect(screen.getByLabelText('Move path up')).toBeDisabled()
-    expect(screen.getByLabelText('Move path down')).toBeDisabled()
+    // "Path 1" starts first (row A); moving it down should put "Path 2" first.
+    fireEvent.click(screen.getAllByLabelText('Move path down')[0]!)
+    const rows = screen.getAllByText(/^[AB] · Path \d/)
+    expect(rows[0]).toHaveTextContent('A · Path 2')
+    expect(rows[1]).toHaveTextContent('B · Path 1')
   })
 
-  it('removes an empty path immediately and lets the user restore Otherwise', () => {
+  it('does nothing when moving the first path up or the last path down (no-op past either end)', () => {
     renderEditor(freshStep())
-    fireEvent.click(screen.getByText('Otherwise'))
+    const upButtons = screen.getAllByLabelText('Move path up')
+    const downButtons = screen.getAllByLabelText('Move path down')
+    expect(upButtons[0]).toBeDisabled()
+    expect(downButtons[downButtons.length - 1]).toBeDisabled()
+    // Clicking a disabled button is a no-op; order stays unchanged.
+    fireEvent.click(upButtons[0]!)
+    const rows = screen.getAllByText(/^[AB] · Path \d/)
+    expect(rows[0]).toHaveTextContent('A · Path 1')
+    expect(rows[1]).toHaveTextContent('B · Path 2')
+  })
+
+  it('removes a path with no nested steps immediately (no confirmation)', () => {
+    renderEditor(freshStep())
+    fireEvent.click(screen.getByText(/A · Path 1/))
     fireEvent.click(screen.getByText('Remove path'))
-    expect(screen.getByTestId('keys')).toHaveTextContent(/^Path 1$/)
-    fireEvent.click(screen.getByText('Add an Otherwise path'))
-    expect(screen.getByText('Otherwise')).toBeInTheDocument()
+    expect(screen.queryByText(/Path 1/)).not.toBeInTheDocument()
+    expect(screen.getByText(/A · Path 2/)).toBeInTheDocument()
   })
 
-  it('confirms removal of the selected path and its nested steps', () => {
+  it('asks for confirmation before removing a path with nested steps, keyed by path key not index', () => {
     const step = freshStep()
-    step.paths[1]!.steps = [{ id: 'a1', kind: 'action', action: { type: 'close' } }]
-    renderEditor(step)
-    fireEvent.click(screen.getByText('Otherwise'))
+    const withSteps: BranchStep = {
+      ...step,
+      paths: [
+        { key: 'Path 1', condition: {}, steps: [] },
+        {
+          key: 'Path 2',
+          condition: {},
+          steps: [{ id: 'a1', kind: 'action', action: { type: 'close' } }],
+        },
+      ],
+    }
+    renderEditor(withSteps)
+    fireEvent.click(screen.getByText(/B · Path 2/))
     fireEvent.click(screen.getByText('Remove path'))
-    expect(screen.getByText('Remove “Otherwise”?')).toBeInTheDocument()
+    // Removing has NOT happened yet — the confirm dialog is up first.
+    expect(screen.getByText('Remove “Path 2”?')).toBeInTheDocument()
     expect(screen.getByText(/Its 1 step will be removed with it\./)).toBeInTheDocument()
-    expect(screen.getByTestId('keys')).toHaveTextContent('Path 1,Otherwise')
     fireEvent.click(within(screen.getByRole('alertdialog')).getByText('Delete'))
-    expect(screen.getByTestId('keys')).toHaveTextContent(/^Path 1$/)
+    expect(screen.queryByText(/Path 2/)).not.toBeInTheDocument()
+    expect(screen.getByText(/A · Path 1/)).toBeInTheDocument()
   })
 
-  it('keeps path keys unique and preserves the selection when renaming', () => {
+  it('renames a path, keeping it unique among siblings', () => {
     renderEditor(freshStep())
-    fireEvent.click(screen.getByText('Choose a condition'))
+    fireEvent.click(screen.getByText(/A · Path 1/))
     const input = screen.getByDisplayValue('Path 1')
-    fireEvent.change(input, { target: { value: 'Otherwise' } })
-    fireEvent.blur(input)
-    expect(screen.getByTestId('keys')).toHaveTextContent('Path 1,Otherwise')
     fireEvent.change(input, { target: { value: 'VIP customers' } })
     fireEvent.blur(input)
-    expect(screen.getByDisplayValue('VIP customers')).toBeTruthy()
-    expect(screen.getByTestId('keys')).toHaveTextContent('VIP customers,Otherwise')
+    expect(screen.getByText(/A · VIP customers/)).toBeInTheDocument()
   })
 })

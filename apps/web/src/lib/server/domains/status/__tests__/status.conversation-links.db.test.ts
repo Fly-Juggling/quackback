@@ -26,10 +26,6 @@ import {
   conversations,
   eq,
   principal,
-  principalRoleAssignments,
-  roles,
-  permissions,
-  rolePermissions,
   sql,
   statusComponentGroups,
   statusComponents,
@@ -81,7 +77,7 @@ vi.mock('@/lib/server/domains/conversation/conversation.service', () => ({
     return { message: { id: message.id, createdAt: message.createdAt.toISOString() } }
   },
 }))
-const translate = vi.hoisted(() => ({ fail: false, calls: 0 }))
+const translate = vi.hoisted(() => ({ fail: false }))
 vi.mock(
   '@/lib/server/domains/conversation/conversation-translation.service',
   async (importOriginal) => {
@@ -92,7 +88,6 @@ vi.mock(
     return {
       ...actual,
       resolveOutgoingReplyTranslation: async (input: { content: string }) => {
-        translate.calls++
         if (translate.fail) throw new Error('translation unavailable')
         return { content: input.content, contentJson: null }
       },
@@ -142,20 +137,6 @@ async function conversation(status: 'open' | 'closed' = 'open'): Promise<Convers
     .values({ visitorPrincipalId: customer, channel: 'messenger', status })
     .returning({ id: conversations.id })
   return row.id
-}
-
-async function scopedTeammate(grants: string[]) {
-  const scoped = await teammate('member')
-  const roleId = createId('role')
-  await testDb
-    .insert(roles)
-    .values({ id: roleId, key: 'status_scoped', name: 'Scoped', isSystem: false })
-  for (const key of grants) {
-    const [permission] = await testDb.select().from(permissions).where(eq(permissions.key, key))
-    await testDb.insert(rolePermissions).values({ roleId, permissionId: permission.id })
-  }
-  await testDb.insert(principalRoleAssignments).values({ principalId: scoped, roleId })
-  return scoped
 }
 
 async function postedIncident(title = 'Checkout is unavailable'): Promise<StatusIncidentId> {
@@ -220,7 +201,6 @@ describe.skipIf(!fixture.available)('status incident conversation links (real Po
     send.calls = []
     send.failAfterInsert = false
     send.failBefore = null
-    translate.calls = 0
     translate.fail = false
     workspace.mainLanguage = 'en'
     agent = await teammate()
@@ -518,56 +498,6 @@ describe.skipIf(!fixture.available)('status incident conversation links (real Po
       translate.fail = true
       expect(await sendLinkedReplies({ incidentId: incident })).toMatchObject({ sent: 1 })
       expect(send.calls).toHaveLength(1)
-    })
-
-    it.each(['conversation.reply', 'conversation.view'])(
-      'fails without translating if the planned author lacks %s',
-      async (missing) => {
-        const author = await scopedTeammate(
-          [
-            'conversation.reply',
-            'conversation.view',
-            'conversation.view_all',
-            'status_page.publish',
-          ].filter((grant) => grant !== missing)
-        )
-        const target = { incidentId: await postedIncident() }
-        const conversationId = await conversation()
-        await linkConversationToIncident({ conversationId, target, linkedBy: agent })
-        await setPlannedReply({ target, body: 'Resolved.', by: author })
-        await resolve(target.incidentId)
-
-        expect(await sendLinkedReplies(target)).toMatchObject({ failed: 1 })
-        expect((await getConversationIncidentLink(conversationId))?.replyError).toBe(
-          'author_unavailable'
-        )
-        expect(translate.calls).toBe(0)
-        expect(send.calls).toHaveLength(0)
-      }
-    )
-
-    it('checks live assignment before translating a planned reply', async () => {
-      const scoped = await scopedTeammate([
-        'conversation.view',
-        'conversation.reply',
-        'status_page.publish',
-      ])
-      const incidentId = await postedIncident()
-      const target = { incidentId }
-      const first = await conversation()
-      const second = await conversation()
-      for (const conversationId of [first, second]) {
-        await linkConversationToIncident({ conversationId, target, linkedBy: scoped })
-      }
-      await testDb
-        .update(conversations)
-        .set({ assignedAgentPrincipalId: agent })
-        .where(eq(conversations.id, second))
-      await resolve(incidentId)
-      expect(await sendLinkedReplies(target)).toEqual({ sent: 1, skipped: 0, failed: 1 })
-      expect(translate.calls).toBe(1)
-      expect(send.calls).toHaveLength(1)
-      expect((await getConversationIncidentLink(second))?.replyError).toBe('not_visible')
     })
 
     it('fails every conversation when the teammate it is sent as can no longer reply', async () => {

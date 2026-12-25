@@ -12,7 +12,6 @@ import { useRecordArticleView } from '@/components/help-center/use-record-articl
 import { buildCategoryBreadcrumbs } from '@/components/help-center/help-center-utils'
 import {
   extractHeadings,
-  generateArticleHTML,
   computePrevNext,
 } from '@/components/help-center/help-center-article-utils'
 import { Avatar } from '@/components/ui/avatar'
@@ -245,10 +244,7 @@ function ArticleDetailPage() {
             >
               {article.contentJson && isRichTextContent(article.contentJson) ? (
                 <EmbedHydration>
-                  <RichTextContent
-                    content={article.contentJson as JSONContent}
-                    toHtml={generateArticleHTML}
-                  />
+                  <RichTextContent content={article.contentJson as JSONContent} />
                 </EmbedHydration>
               ) : (
                 <p className="whitespace-pre-wrap">{article.content}</p>
@@ -256,7 +252,6 @@ function ArticleDetailPage() {
             </div>
 
             <HelpCenterArticleFeedback
-              key={article.id}
               articleId={article.id}
               supportHref={supportEnabled ? '/support/new' : null}
             />

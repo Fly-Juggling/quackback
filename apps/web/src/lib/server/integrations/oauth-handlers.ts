@@ -64,7 +64,6 @@ async function integrationsPlanRefusal(): Promise<TierLimitError | null> {
 }
 
 interface OAuthState {
-  delegated?: boolean
   type: string
   workspaceId: string
   returnDomain: string
@@ -246,10 +245,6 @@ export async function handleOAuthCallback(
 
   if (fragment && request.method === 'GET') return oauthFragmentBridge()
 
-  const { claimIntegrationApproval } = await import('./oauth-grant')
-  const approval = await claimIntegrationApproval(stateData, integrationType).catch(() => null)
-  if (!approval) return redirectResponse(fail('auth_required'))
-
   // Fetch platform credentials from DB for exchange
   let credentials: Record<string, string> | undefined
   if (definition.platformCredentials.length > 0) {
@@ -274,16 +269,7 @@ export async function handleOAuthCallback(
     accessToken = exchangeResult.accessToken
 
     const { saveIntegration } = await import('./save')
-    // Verify once more after the provider request. Failure also enters
-    // the existing token cleanup path.
-    if (!(await approval.stillPermitted())) throw new Error('Integration permission changed')
-    await saveIntegration(integrationType, {
-      ...exchangeResult,
-      principalId,
-      ...(approval.expectedInstallation !== undefined
-        ? { expectedInstallation: approval.expectedInstallation }
-        : {}),
-    })
+    await saveIntegration(integrationType, { principalId, ...exchangeResult })
 
     const successUrl = buildSettingsUrl(workspaceUrl, returnPath, integrationType, 'connected')
     return redirectResponse(successUrl, [clearCookie(cookieName, isSecureRequest(request))])

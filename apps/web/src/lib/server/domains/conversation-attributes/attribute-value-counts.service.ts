@@ -18,8 +18,6 @@
  */
 import { db, sql, conversationAttributeDefinitions, eq } from '@/lib/server/db'
 import { NotFoundError, ValidationError } from '@/lib/shared/errors'
-import { conversationFilter } from '@/lib/server/policy/conversations'
-import type { Actor } from '@/lib/server/policy/types'
 import { notTestConversation } from '@/lib/server/test-data'
 
 export interface AttributeValueCount {
@@ -45,13 +43,10 @@ interface CountRow {
  * makes sense against a fixed option set — the same `select`-only
  * constraint the classifier itself enforces).
  */
-export async function attributeValueCounts(
-  input: {
-    key: string
-    sinceDays?: number
-  },
-  actor: Actor
-): Promise<AttributeValueCount[]> {
+export async function attributeValueCounts(input: {
+  key: string
+  sinceDays?: number
+}): Promise<AttributeValueCount[]> {
   const def = await db.query.conversationAttributeDefinitions.findFirst({
     where: eq(conversationAttributeDefinitions.key, input.key),
   })
@@ -73,8 +68,7 @@ export async function attributeValueCounts(
   const rows = (await db.execute(sql`
     SELECT (custom_attributes -> ${input.key} ->> 'v') AS "optionId", COUNT(*)::int AS count
     FROM conversations
-    WHERE created_at >= now() - make_interval(days => ${sinceDays}::int)
-      AND ${conversationFilter(actor)}
+    WHERE created_at >= now() - interval '${sql.raw(String(sinceDays))} days'
       AND ${notTestConversation(sql`conversations.id`)}
     GROUP BY "optionId"
   `)) as unknown as CountRow[]

@@ -44,7 +44,6 @@ const CATEGORY_KEYS = [
   'name',
   'parentId',
   'position',
-  'segmentIds',
   'slug',
   'updatedAt',
 ]
@@ -56,11 +55,8 @@ const ARTICLE_KEYS = [
   'description',
   'helpfulCount',
   'id',
-  'locale',
   'notHelpfulCount',
-  'position',
   'publishedAt',
-  'segmentIds',
   'slug',
   'title',
   'updatedAt',
@@ -182,7 +178,7 @@ test.describe('REST help center: categories', () => {
       const first = await createCategory(api, { name: `${marker} Billing` })
       const second = await createCategory(api, { name: `${marker} Billing` })
       expect(Object.keys(first).sort()).toEqual(CATEGORY_KEYS)
-      expect(first).toMatchObject({ isPublic: true, position: 0, parentId: null, segmentIds: [] })
+      expect(first).toMatchObject({ isPublic: true, position: 0, parentId: null })
       expect(second.slug).not.toBe(first.slug)
 
       const child = await createCategory(api, { name: `${marker} child`, parentId: first.id })
@@ -346,12 +342,7 @@ test.describe('REST help center: articles', () => {
       const teammate = people.people.agentB
       const created = await expectJson(await post({ authorId: teammate.principalId }), 201)
       expect(Object.keys(created.data).sort()).toEqual(ARTICLE_KEYS)
-      expect(created.data).toMatchObject({
-        publishedAt: null,
-        locale: expect.any(String),
-        position: null,
-        segmentIds: [],
-      })
+      expect(created.data.publishedAt).toBeNull()
       expect(created.data.author.id).toBe(teammate.principalId)
       const customer = await expectJson(
         await post({ authorId: people.people.customer.principalId }),

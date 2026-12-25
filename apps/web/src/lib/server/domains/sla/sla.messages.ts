@@ -21,10 +21,9 @@ import type { ConversationId } from '@quackback/ids'
 
 async function earliestMessageTime(
   conversationId: ConversationId,
-  where: (SQL | undefined)[],
-  executor: Pick<typeof db, 'select'>
+  where: (SQL | undefined)[]
 ): Promise<Date | null> {
-  const [row] = await executor
+  const [row] = await db
     .select({ createdAt: conversationMessages.createdAt })
     .from(conversationMessages)
     .where(
@@ -42,14 +41,12 @@ async function earliestMessageTime(
 /** When the first human reply written after `after` was written, or null when there is none yet. */
 export function earliestHumanReplyAfter(
   conversationId: ConversationId,
-  after: Date,
-  executor: Pick<typeof db, 'select'> = db
+  after: Date
 ): Promise<Date | null> {
-  return earliestMessageTime(
-    conversationId,
-    [humanReply, gt(conversationMessages.createdAt, after)],
-    executor
-  )
+  return earliestMessageTime(conversationId, [
+    humanReply,
+    gt(conversationMessages.createdAt, after),
+  ])
 }
 
 /** A message as the response clocks read it: a human reply, or one that opens a cycle. */
@@ -87,10 +84,9 @@ export async function latestOpenersBetween(
   conversationId: ConversationId,
   after: Date,
   before: Date,
-  limit: number,
-  executor: Pick<typeof db, 'select'> = db
+  limit: number
 ): Promise<Date[]> {
-  const rows = await executor
+  const rows = await db
     .select({ at: conversationMessages.createdAt })
     .from(conversationMessages)
     .where(

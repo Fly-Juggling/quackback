@@ -92,7 +92,7 @@ function renderCard(
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={queryClient}>
-      <IntlProvider locale="en" messages={{}}>
+      <IntlProvider locale="en-US" messages={{}}>
         <BlockTicketForm
           getAuthHeaders={() => headers}
           askEmail={askEmail}

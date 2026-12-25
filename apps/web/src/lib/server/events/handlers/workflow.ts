@@ -30,10 +30,7 @@ export const workflowHook: HookHandler = {
       }
 
       const { hasAnyLiveWorkflow } = await import('@/lib/server/domains/workflows/workflow.service')
-      const pending =
-        (event.type === 'conversation.created' || event.type === 'assistant.handed_off') &&
-        event.data?.routeAfterWorkflows
-      if (!pending && !(await hasAnyLiveWorkflow())) return { success: true }
+      if (!(await hasAnyLiveWorkflow())) return { success: true }
 
       const { enqueueWorkflowDispatch } =
         await import('@/lib/server/domains/workflows/workflow-dispatch-queue')

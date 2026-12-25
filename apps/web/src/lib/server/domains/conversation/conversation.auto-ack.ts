@@ -8,7 +8,6 @@ import type { ConversationId, PrincipalId } from '@quackback/ids'
 import type { ParsedInboundEmail } from './conversation.email-inbound'
 import { ownEmailDomains } from './conversation.email-channel'
 import { normalizeSenderAddress } from './conversation.email-inbound'
-import { deliverInboundNotification } from './conversation.inbound-notifications'
 
 const log = logger.child({ component: 'conversation-auto-ack' })
 
@@ -88,7 +87,7 @@ export async function maybeSendColdInboundAck(opts: {
   }
 
   try {
-    const { getEmailProvider, sendConversationAutoAckEmail } = await import('@quackback/email')
+    const { sendConversationAutoAckEmail } = await import('@quackback/email')
     const { inboundReplyToAddress, mintOutboundMessageId } =
       await import('./conversation.email-channel')
     const { currentMailSlug } = await import('./conversation.mail-slug')
@@ -111,9 +110,7 @@ export async function maybeSendColdInboundAck(opts: {
     const resolved = await resolveConversationSender(opts.conversationId)
     const from = senderFrom(resolved, workspaceName)
     const { recipientEmailLocale } = await import('@/lib/server/email/email-locale')
-    // A missing SMTP greeting can be retried before any message is sent.
-    // Reuse the envelope and count this once toward the sender's hourly cap.
-    const message = {
+    const result = await sendConversationAutoAckEmail({
       to,
       i18n: await recipientEmailLocale({ principalId: opts.senderPrincipalId, email: sender }),
       workspaceName,
@@ -124,10 +121,7 @@ export async function maybeSendColdInboundAck(opts: {
       inReplyTo: inboundId ?? undefined,
       references: inboundId ? [inboundId] : undefined,
       conversationId: opts.conversationId,
-    }
-    const result = await deliverInboundNotification(getEmailProvider(), () =>
-      sendConversationAutoAckEmail(message)
-    )
+    })
     await recordSent(opts.conversationId, minted, result)
     return 'sent'
   } catch (err) {

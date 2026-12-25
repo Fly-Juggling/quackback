@@ -23,8 +23,8 @@ import {
   roles,
   statusComponents,
   emailSendingDomains,
+  channelAccounts,
 } from '@/lib/server/db'
-import { countInboundAddressSlots } from '@/lib/server/domains/channel-accounts/inbound-addresses'
 import { componentReadFilter } from '@/lib/server/policy/status'
 import { getHelpCenterConfig } from '@/lib/server/domains/settings/settings.service'
 import { DEFAULT_HELP_CENTER_CONFIG } from '@/lib/server/domains/settings/settings.types'
@@ -54,7 +54,7 @@ export async function loadUsageCounts(): Promise<Record<string, number>> {
     aiTokens,
     emailsSent,
     apiRequests,
-    inboundSlots,
+    inboundRow,
     subscriberCount,
     helpCenter,
   ] = await Promise.all([
@@ -84,7 +84,16 @@ export async function loadUsageCounts(): Promise<Record<string, number>> {
     aiTokensThisWindow(),
     emailsSentThisMonth(),
     apiRequestsThisMonth(),
-    countInboundAddressSlots(),
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(channelAccounts)
+      .where(
+        and(
+          eq(channelAccounts.role, 'inbound'),
+          eq(channelAccounts.channel, 'email'),
+          isNull(channelAccounts.deletedAt)
+        )
+      ),
     // People, not rows: a page subscriber who also follows an incident counts once.
     countStatusSubscriberSlots(),
     // Fresh, not cached: this count can decide a downgrade, and another
@@ -106,7 +115,7 @@ export async function loadUsageCounts(): Promise<Record<string, number>> {
     aiTokensPerMonth: aiTokens,
     emailsPerMonth: emailsSent,
     apiRequestsPerMonth: apiRequests,
-    maxInboundEmailAddresses: inboundSlots,
+    maxInboundEmailAddresses: inboundRow[0]?.count ?? 0,
     // The default language counts toward the plan's language cap.
     maxHelpCenterLocales: 1 + helpCenter.locales.additional.length,
     maxStatusSubscribers: subscriberCount,

@@ -22,7 +22,7 @@ export async function seedSuggestion(
   targetPostId: string,
   opts: { reasoning?: string; createdAt?: Date; status?: string } = {}
 ): Promise<string> {
-  const id = toUuid(generateId('post_merge_sug'))
+  const id = toUuid(generateId('post_merge_suggestion'))
   await supportDb()`
     INSERT INTO post_merge_suggestions
       (id, source_post_id, target_post_id, status, vector_score, fts_score, hybrid_score,

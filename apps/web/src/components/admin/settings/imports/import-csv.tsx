@@ -34,8 +34,6 @@ import { RunTotals } from './run-totals'
 type Step = 'idle' | 'reviewing' | 'committing' | 'done' | 'failed'
 
 interface PreviewResponse {
-  attemptId?: string
-  targetBoardId?: string
   totalRows: number
   counts: {
     byBoard: Record<string, number>
@@ -54,7 +52,6 @@ interface PreviewResponse {
     action: 'create' | 'update'
   }[]
   errors: { row: number; message: string; field?: string }[]
-  skipped?: number
   updatedCount: number
 }
 
@@ -106,8 +103,15 @@ const IMPORT_SOURCES = [
 
 const IN_FLIGHT_RUN_STATUSES = new Set(['pending', 'dry_run', 'running'])
 
-// A visible template link must work even before React attaches event handlers.
-const TEMPLATE_URL = `data:text/csv;charset=utf-8,${encodeURIComponent(CSV_TEMPLATE)}`
+function downloadTemplate() {
+  const blob = new Blob([CSV_TEMPLATE], { type: 'text/csv' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = 'import-template.csv'
+  a.click()
+  URL.revokeObjectURL(url)
+}
 
 /**
  * Template-driven CSV import: download the template, fill it in, upload,
@@ -163,6 +167,14 @@ export function ImportCsv() {
     if (fileInputRef.current) fileInputRef.current.value = ''
   }
 
+  function buildFormData(mode: 'dry_run' | 'commit'): FormData {
+    const formData = new FormData()
+    formData.append('file', file!)
+    if (boardId) formData.append('boardId', boardId)
+    formData.append('mode', mode)
+    return formData
+  }
+
   async function handleFileChosen(chosen: File) {
     setIsSubmitting(true)
     try {
@@ -201,14 +213,9 @@ export function ImportCsv() {
   }
 
   async function handleCommit() {
-    if (!file || !preview) return
     setIsSubmitting(true)
     try {
-      // Retry the same review, even when the workspace's default board
-      // changed after the preview. A new review gets its own attempt ID.
-      const data = buildFormDataFor(file, boardId || preview.targetBoardId || '', 'commit')
-      if (preview.attemptId) data.set('attemptId', preview.attemptId)
-      const res = await fetch('/api/import', { method: 'POST', body: data })
+      const res = await fetch('/api/import', { method: 'POST', body: buildFormData('commit') })
       const body = await res.json()
       if (res.status !== 202) {
         toast.error(
@@ -278,14 +285,12 @@ export function ImportCsv() {
             ))}
           </SelectContent>
         </Select>
-        <Button variant="outline" size="sm" asChild>
-          <a href={TEMPLATE_URL} download="import-template.csv">
-            <ArrowDownTrayIcon className="size-4" />
-            <FormattedMessage
-              id="admin.settings.imports.csv.downloadTemplate"
-              defaultMessage="Download template"
-            />
-          </a>
+        <Button variant="outline" size="sm" onClick={downloadTemplate}>
+          <ArrowDownTrayIcon className="size-4" />
+          <FormattedMessage
+            id="admin.settings.imports.csv.downloadTemplate"
+            defaultMessage="Download template"
+          />
         </Button>
       </div>
 
@@ -395,8 +400,7 @@ function ImportReview({
       )
     ),
   ]
-  const skipped = preview.skipped ?? preview.errors.length
-  const willCreate = preview.totalRows - preview.updatedCount - skipped
+  const willCreate = preview.totalRows - preview.updatedCount - preview.errors.length
   const defaultWord = intl.formatMessage({
     id: 'admin.settings.imports.csv.default',
     defaultMessage: 'default',
@@ -416,7 +420,7 @@ function ImportReview({
               rows: preview.totalRows,
               created: willCreate,
               updated: preview.updatedCount,
-              skipped,
+              skipped: preview.errors.length,
             }}
           />
         </p>
@@ -442,7 +446,7 @@ function ImportReview({
               />
             </p>
           ))}
-          {preview.errors.length > 5 && skipped === preview.errors.length && (
+          {preview.errors.length > 5 && (
             <p className="mt-1 text-muted-foreground">
               <FormattedMessage
                 id="admin.settings.imports.csv.moreErrors"

@@ -30,6 +30,8 @@ export const Route = createFileRoute('/_portal/roadmap/')({
       ensure(portalQueries.statuses()),
       ensure(portalQueries.boards()),
       ensure(portalQueries.tags()),
+      // Only the cards' vote buttons need it, so a failure must not lose the page.
+      queryClient.ensureQueryData(portalQueries.boardCapabilities()).catch(() => null),
     ])
 
     return {

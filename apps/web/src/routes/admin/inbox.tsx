@@ -1800,9 +1800,7 @@ function InboxPage() {
 
       {/* Thread / detail pane. Both kinds render the unified thread, which
           mounts the one unified `InboxDetailPanel` internally (§2.7, M5). */}
-      <div
-        className={cn('min-w-0 flex-1', !selectedRef && 'hidden md:block md:max-xl:short:hidden')}
-      >
+      <div className={cn('min-w-0 flex-1', !selectedRef && 'hidden md:block')}>
         {selectedRef?.kind === 'ticket' ? (
           <AgentConversationThread
             key={selectedRef.id}

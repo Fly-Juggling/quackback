@@ -32,6 +32,8 @@ test.beforeEach(() => {
   test.skip(!ISOLATED, ISOLATED_SKIP)
 })
 
+const MINUTE = 60_000
+
 type Module = 'feedback' | 'support' | 'helpCenter' | 'status'
 
 /**
@@ -176,9 +178,7 @@ test(
   "INT-ON-22 a module's first customer ticks its tab and brings its own win card",
   { tag: ['@isolated', '@core'] },
   async ({ asPerson, marker, page: visitor, playwright }) => {
-    // A freshly seeded workspace may be less than a minute old. A win
-    // stamped before setup is correctly ineligible for its card.
-    const recent = new Date().toISOString()
+    const recent = new Date(Date.now() - MINUTE).toISOString()
     // Every module but Help center already has its first customer.
     await withSetupState(withWins({ feedback: recent, support: recent, status: recent }), () =>
       withFreshMarkers(async () => {
@@ -224,9 +224,7 @@ test(
   'INT-ON-23 the plan ends once every module is won and each win card dismissed',
   { tag: ['@isolated', '@core'] },
   async ({ asPerson }) => {
-    // A freshly seeded workspace may be less than a minute old. A win
-    // stamped before setup is correctly ineligible for its card.
-    const recent = new Date().toISOString()
+    const recent = new Date(Date.now() - MINUTE).toISOString()
     const all = { feedback: recent, support: recent, helpCenter: recent, status: recent }
     await withSetupState(withWins(all), () =>
       withFreshMarkers(async () => {

@@ -232,7 +232,6 @@ describe.skipIf(!fixture.available)('a personal API key follows its creator row 
     const auth = await withApiKeyAuth(bearer(world.token))
     const actor = serviceActorFromApiAuth(auth)
 
-    expect(actor.apiKeyScopes).toBeNull()
     expect(actor.scopePrincipalId).toBe(world.creator)
     expect(await visibleTickets(actor, world)).toEqual(new Set(['mine', 'teamX', 'teamY', 'other']))
     expect(await visibleConversations(actor, world)).toEqual(

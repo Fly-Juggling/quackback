@@ -1,10 +1,4 @@
 import { createHmac } from 'node:crypto'
-import { z } from 'zod'
-import {
-  scheduledDowngradeSchema,
-  type ScheduledDowngrade,
-  type DowngradeApproval,
-} from '@/lib/shared/billing/paid-downgrade'
 import { canonicalPlanId, isPlanId } from '@/lib/server/domains/settings/cloud/cloud.types'
 import type {
   HostnameProof,
@@ -232,9 +226,6 @@ export type BillingCatalogue = {
   lastTrialPlanId?: PaidCataloguePlanId | null
   /** The billing period of the workspace's live paid plan, when it has one. */
   currentBillingPeriod?: 'monthly' | 'annual' | null
-  paidDowngradeAt?: string
-  paidDowngradeSamePeriodOnly?: true
-  scheduledDowngrade?: ScheduledDowngrade
 }
 
 function canonicalCataloguePlanId(id: string): CataloguePlanId {
@@ -255,14 +246,8 @@ function remapPlanKeyedRecord<T>(
 
 /** Maps leftover `growth`/`scale` onto stored `pro`/`enterprise` without dropping the payload. */
 export function normalizeBillingCatalogue(catalogue: BillingCatalogue): BillingCatalogue {
-  const pending = scheduledDowngradeSchema.optional().safeParse(catalogue.scheduledDowngrade)
-  const at = z.iso.datetime({ offset: true }).optional().safeParse(catalogue.paidDowngradeAt)
-  const keepPeriod = z.literal(true).optional().safeParse(catalogue.paidDowngradeSamePeriodOnly)
-  if (!pending.success || !at.success || !keepPeriod.success)
-    throw new ControlPlaneUnavailableError()
   return {
     ...catalogue,
-    ...(pending.data ? { scheduledDowngrade: pending.data } : {}),
     recommendedPlanId: canonicalCataloguePlanId(catalogue.recommendedPlanId) as PaidCataloguePlanId,
     lastTrialPlanId:
       catalogue.lastTrialPlanId == null
@@ -306,7 +291,6 @@ export type HostedBillingSessionInput =
       billingPeriod: 'monthly' | 'annual'
       /** Bundle branding removal into the same subscription and checkout. */
       brandingRemoval?: boolean
-      downgrade?: DowngradeApproval
       /**
        * A resume: the plan, period and end date the page showed. The change
        * goes ahead only while they are still the live ones.
@@ -317,8 +301,7 @@ export type HostedBillingSessionInput =
         cancelAt: string
       }
     }
-  | { action: 'downgrade'; planId: 'free'; revision?: string }
-  | { action: 'keep-plan'; revision: string }
+  | { action: 'downgrade'; planId: 'free' }
   | { action: 'branding'; billingPeriod: 'monthly' | 'annual' }
   | { action: 'branding-remove' }
 
@@ -351,11 +334,6 @@ export async function createHostedBillingSession(
     '/api/v1/internal/billing/session',
     payload
   )
-  if (input.action === 'keep-plan' || (input.action === 'checkout' && input.downgrade)) {
-    const expected = input.action === 'keep-plan' ? 'updated' : 'scheduled'
-    if (result.url || result.status !== expected) throw new ControlPlaneUnavailableError()
-    return { status: expected }
-  }
   if (typeof result.url === 'string' && result.url.startsWith('https://')) {
     return { url: result.url }
   }
@@ -476,19 +454,6 @@ export async function leaveCloudWorkspace(email: string): Promise<void> {
 
 export async function pushWorkspaceMembership(emails: string[]): Promise<void> {
   await callWorkspaceControlPlane('/api/v1/internal/membership/reconcile', { emails })
-}
-
-export async function previewWorkspaceDeletion() {
-  const preview = await getWorkspaceControlPlane<{
-    host: string
-    paid: boolean
-    planName: string | null
-    endsAt: string | null
-    purgeAt: string
-    openInvoice: boolean
-  }>('/api/v1/internal/lifecycle/soft-delete')
-  if (typeof preview?.paid !== 'boolean') throw new ControlPlaneUnavailableError()
-  return preview
 }
 
 export async function wipeCloudWorkspace(): Promise<void> {

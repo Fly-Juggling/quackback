@@ -40,16 +40,28 @@ describe('deleteAnonymousIdentity', () => {
     mockDeleteWhere.mockResolvedValue(undefined)
   })
 
-  it('deletes the principal before the account and lets the database clear its sessions', async () => {
+  it('deletes principal, sessions, and user on the given executor', async () => {
     await deleteAnonymousIdentity({ principalId: PRINCIPAL_ID, userId: USER_ID }, exec)
 
-    expect(operations).toEqual(['delete:principal', 'delete:user'])
+    expect(operations).toContain('delete:principal')
+    expect(operations).toContain('delete:session')
+    expect(operations).toContain('delete:user')
+  })
+
+  it('deletes the principal before sessions and user (it references user_id)', async () => {
+    await deleteAnonymousIdentity({ principalId: PRINCIPAL_ID, userId: USER_ID }, exec)
+
+    const principalIdx = operations.indexOf('delete:principal')
+    expect(principalIdx).toBeLessThan(operations.indexOf('delete:session'))
+    expect(principalIdx).toBeLessThan(operations.indexOf('delete:user'))
   })
 
   it('skips the principal delete when the identity never had one', async () => {
     await deleteAnonymousIdentity({ principalId: null, userId: USER_ID }, exec)
 
-    expect(operations).toEqual(['delete:user'])
+    expect(operations).not.toContain('delete:principal')
+    expect(operations).toContain('delete:session')
+    expect(operations).toContain('delete:user')
   })
 
   it('scopes deletes to the given ids', async () => {
@@ -57,6 +69,7 @@ describe('deleteAnonymousIdentity', () => {
     await deleteAnonymousIdentity({ principalId: PRINCIPAL_ID, userId: USER_ID }, exec)
 
     expect(eq).toHaveBeenCalledWith('principal.id', PRINCIPAL_ID)
+    expect(eq).toHaveBeenCalledWith('session.userId', USER_ID)
     expect(eq).toHaveBeenCalledWith('user.id', USER_ID)
   })
 })

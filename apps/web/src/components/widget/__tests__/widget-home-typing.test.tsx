@@ -160,8 +160,6 @@ function similarSearches() {
 describe('widget home title', () => {
   it('does not re-render the composer per keystroke in the title', async () => {
     renderHome()
-    // Let the initial popular posts query finish before measuring typing.
-    await screen.findByText('No posts yet')
     typeTitle('D')
     await screen.findByTestId('editor')
 

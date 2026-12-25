@@ -25,7 +25,6 @@ import {
   count,
 } from '@/lib/server/db'
 import { loadAuthors } from '@/lib/server/domains/principals/principal-display'
-import { PERMISSIONS } from '@/lib/shared/permissions'
 import { realEmail } from '@/lib/shared/anonymous-email'
 import { type PostId, type PostCommentId, type PrincipalId } from '@quackback/ids'
 import { NotFoundError } from '@/lib/shared/errors'
@@ -119,12 +118,7 @@ export async function getPostWithDetails(postId: PostId): Promise<PostWithDetail
   }
 
   let pinnedComment: PinnedComment | null = null
-  if (
-    pinnedCommentData &&
-    !pinnedCommentData.deletedAt &&
-    !pinnedCommentData.isPrivate &&
-    pinnedCommentData.moderationState === 'published'
-  ) {
+  if (pinnedCommentData && !pinnedCommentData.deletedAt) {
     // Name and avatar both come from the shared author loader, so they always
     // describe the same person (a personal key's comment shows its creator).
     const author = (await loadAuthors([pinnedCommentData.principalId])).get(
@@ -179,39 +173,12 @@ export async function getPostWithDetails(postId: PostId): Promise<PostWithDetail
       color: t.color,
     })),
     pinnedComment,
-    pinnedCommentId: pinnedComment?.id ?? null,
     authorName: post.author?.displayName ?? null,
     // Sanitize at the source so every consumer (admin detail, v1 API, …) is safe.
     authorEmail: realEmail(post.author?.user?.email),
   } as unknown as PostWithDetails
 
   return postWithDetails
-}
-
-// Private notes and unpublished comments have independent grants. Use the
-// same predicate for roots, totals, replies and full-thread reads.
-function commentAudience(permissions: Iterable<string> = []) {
-  const held = new Set(permissions)
-  const moderate = held.has(PERMISSIONS.COMMENT_MODERATE)
-  return {
-    where: and(
-      held.has(PERMISSIONS.COMMENT_VIEW_PRIVATE) ? undefined : eq(postComments.isPrivate, false),
-      moderate ? undefined : eq(postComments.moderationState, 'published')
-    ),
-    // Preserve the tree under a soft-deleted parent. Only moderators can
-    // review the removed text and files.
-    removed: (deletedAt: Date | null) =>
-      deletedAt && !moderate
-        ? {
-            content: '',
-            contentJson: null,
-            authorName: null,
-            statusChange: null,
-            reactions: [],
-            attachments: [],
-          }
-        : {},
-  }
 }
 
 /**
@@ -230,20 +197,16 @@ function commentAudience(permissions: Iterable<string> = []) {
  */
 export async function getCommentsWithReplies(
   postId: PostId,
-  principalId?: PrincipalId,
-  permissions?: Iterable<string>
+  principalId?: PrincipalId
 ): Promise<CommentTreeNode[]> {
   const postIds = await resolveCommentPostIds(postId)
 
-  const audience = commentAudience(permissions)
   // Get all comments with reactions, author info, and status changes (including from merged posts)
   const allComments = await db.query.postComments.findMany({
-    where: and(
+    where:
       postIds.length === 1
         ? eq(postComments.postId, postId)
         : inArray(postComments.postId, postIds),
-      audience.where
-    ),
     with: {
       reactions: true,
       author: {
@@ -266,7 +229,6 @@ export async function getCommentsWithReplies(
     attachments: ownerAttachmentsForClient({ commentId: c.id }, c.attachments),
     authorName: c.author?.displayName ?? null,
     statusChange: toStatusChange(c.statusChangeFrom, c.statusChangeTo),
-    ...audience.removed(c.deletedAt),
   }))
 
   return buildCommentTree(commentsWithAuthor, principalId)
@@ -309,8 +271,8 @@ async function resolveThreadPostIds(postId: PostId): Promise<PostId[]> {
 
 /**
  * Paginated variant of {@link getCommentsWithReplies} for the admin post
- * detail. Page through roots by `(created_at, id)` descending so the first
- * request only loads the newest threads.
+ * detail. Keyset-paginates by ROOT comment on `(created_at, id)` ascending so
+ * a heavily-commented post no longer ships every rich-text doc in one payload.
  * Each returned root carries its full reply subtree.
  *
  * The unbounded `getCommentsWithReplies` is kept for the REST/MCP contract
@@ -318,12 +280,7 @@ async function resolveThreadPostIds(postId: PostId): Promise<PostId[]> {
  */
 export async function getPaginatedCommentsWithReplies(
   postId: PostId,
-  opts: {
-    principalId?: PrincipalId
-    limit?: number
-    cursor?: string | null
-    permissions?: Iterable<string>
-  } = {}
+  opts: { principalId?: PrincipalId; limit?: number; cursor?: string | null } = {}
 ): Promise<{
   comments: CommentTreeNode[]
   hasMore: boolean
@@ -338,43 +295,35 @@ export async function getPaginatedCommentsWithReplies(
   // No existence check: the only caller loads the post (and its board) in
   // parallel and answers not-found from that.
   const postIds = await resolveThreadPostIds(postId)
-  const audience = commentAudience(opts.permissions)
-  const postFilter = and(
-    postIds.length === 1 ? eq(postComments.postId, postId) : inArray(postComments.postId, postIds),
-    audience.where
-  )!
+  const postFilter =
+    postIds.length === 1 ? eq(postComments.postId, postId) : inArray(postComments.postId, postIds)
 
   // Page of root comments (parent_id IS NULL), keyset on (created_at, id)
   // DESCENDING so page 1 is the newest roots (matching the newest-first UI);
   // "show more" walks toward older roots via the strict `<` compare.
-  const roots = and(postFilter, isNull(postComments.parentId))
+  const rootConditions = [postFilter, isNull(postComments.parentId)]
+  if (cursor) {
+    rootConditions.push(
+      or(
+        lt(postComments.createdAt, new Date(cursor.createdAt)),
+        and(
+          eq(postComments.createdAt, new Date(cursor.createdAt)),
+          lt(postComments.id, cursor.id as PostCommentId)
+        )
+      )!
+    )
+  }
   const [rootRows, [totalRootRow]] = await Promise.all([
     db.query.postComments.findMany({
-      where: ({ createdAt, id }, { sql }) => {
-        if (!cursor) return roots
-        // Normalize legacy inputs through Date as before. Pass through the exact
-        // UTC timestamp only when it matches the cursor format we emit.
-        const millis = new Date(cursor.createdAt).toISOString()
-        const canonical = cursor.createdAt.replace(/(\.\d{3})\d{3}Z$/, '$1Z') === millis
-        const at = sql`${canonical ? cursor.createdAt : millis}::timestamptz`
-        return and(
-          roots,
-          or(lt(createdAt, at), and(eq(createdAt, at), lt(id, cursor.id as PostCommentId)))
-        )
-      },
-      columns: { id: true },
-      // Keep PostgreSQL's microseconds on both sides of the page boundary.
-      // A JS Date rounds the cursor down and skips older roots in the same millisecond.
-      extras: ({ createdAt }, { sql }) => ({
-        cursorTime:
-          sql<string>`to_char(${createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`.as(
-            'cursor_time'
-          ),
-      }),
+      where: and(...rootConditions),
+      columns: { id: true, createdAt: true },
       orderBy: [desc(postComments.createdAt), desc(postComments.id)],
       limit: rootLimit + 1,
     }),
-    db.select({ count: count() }).from(postComments).where(roots),
+    db
+      .select({ count: count() })
+      .from(postComments)
+      .where(and(postFilter, isNull(postComments.parentId))),
   ])
   const hasMore = rootRows.length > rootLimit
   const pageRoots = hasMore ? rootRows.slice(0, rootLimit) : rootRows
@@ -384,7 +333,7 @@ export async function getPaginatedCommentsWithReplies(
   const nextCursor =
     hasMore && pageRoots.length > 0
       ? encodeCommentCursor(
-          pageRoots[pageRoots.length - 1].cursorTime,
+          pageRoots[pageRoots.length - 1].createdAt,
           pageRoots[pageRoots.length - 1].id
         )
       : null
@@ -399,7 +348,7 @@ export async function getPaginatedCommentsWithReplies(
   const allIds = [...rootIds, ...descendantIds] as PostCommentId[]
 
   const allComments = await db.query.postComments.findMany({
-    where: and(inArray(postComments.id, allIds), audience.where),
+    where: inArray(postComments.id, allIds),
     with: {
       reactions: true,
       author: { columns: { displayName: true } },
@@ -415,7 +364,6 @@ export async function getPaginatedCommentsWithReplies(
     attachments: ownerAttachmentsForClient({ commentId: c.id }, c.attachments),
     authorName: c.author?.displayName ?? null,
     statusChange: toStatusChange(c.statusChangeFrom, c.statusChangeTo),
-    ...audience.removed(c.deletedAt),
   }))
 
   return {

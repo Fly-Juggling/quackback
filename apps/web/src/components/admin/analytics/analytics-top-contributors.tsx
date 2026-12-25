@@ -1,10 +1,9 @@
 import { useIntl } from 'react-intl'
 import { Avatar } from '@/components/ui/avatar'
 import { AnalyticsBarList } from './analytics-bar-list'
-import { AnalyticsEmpty, RestrictedRanking } from './analytics-empty'
+import { AnalyticsEmpty } from './analytics-empty'
 
 interface TopContributorsProps {
-  redacted?: boolean
   contributors: Array<{
     principalId: string
     displayName: string | null
@@ -16,9 +15,8 @@ interface TopContributorsProps {
   }>
 }
 
-export function AnalyticsTopContributors({ contributors, redacted }: TopContributorsProps) {
+export function AnalyticsTopContributors({ contributors }: TopContributorsProps) {
   const intl = useIntl()
-  if (redacted) return <RestrictedRanking />
   if (contributors.length === 0) {
     return (
       <AnalyticsEmpty

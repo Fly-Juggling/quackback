@@ -2,19 +2,18 @@ import { queryOptions } from '@tanstack/react-query'
 import type { AddedDomainSummary } from '@/lib/server/functions/domains'
 import {
   getEmailChannelConfigFn,
-  workflowRecipientsFn,
   getSurfaceSenderFn,
   type EmailChannelConfigDTO,
 } from '@/lib/server/functions/channel-accounts'
-import type { ProductSenderSurface } from '@/lib/shared/email-sending-permissions'
-import { emailChannelKeys } from './email-channel-keys'
 
-export const workflowRecipientsQuery = () =>
-  queryOptions({
-    queryKey: [...emailChannelKeys.config(), 'workflow-recipients'] as const,
-    queryFn: () => workflowRecipientsFn(),
-    staleTime: 10_000,
-  })
+import type { ProductSenderSurface } from '@/lib/shared/email-sending-permissions'
+
+export const emailChannelKeys = {
+  config: () => ['email-channel-config'] as const,
+  /** Under the config key, so every sender change refreshes it too. */
+  surfaceSender: (surface: ProductSenderSurface) =>
+    ['email-channel-config', 'sender', surface] as const,
+}
 
 /** How often the card re-reads while a domain is being checked automatically. */
 const AUTO_CHECK_POLL_MS = 60 * 1000

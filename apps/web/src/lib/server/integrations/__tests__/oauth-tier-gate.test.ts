@@ -10,9 +10,6 @@ const mocks = vi.hoisted(() => ({
   limits: vi.fn(),
   plan: null as string | null,
 }))
-vi.mock('../oauth-grant', () => ({
-  claimIntegrationApproval: async () => ({ stillPermitted: async () => true }),
-}))
 vi.mock('../index', () => ({
   getIntegration: () => ({
     catalog: { settingsPath: '/admin/settings/integrations/acme' },

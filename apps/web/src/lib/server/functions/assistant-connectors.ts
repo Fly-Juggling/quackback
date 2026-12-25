@@ -3,7 +3,6 @@
  * return to the client.
  */
 import { z } from 'zod'
-import { connectorGuard } from '@/lib/server/domains/assistant/connectors/connector-access'
 import { createServerFn } from '@tanstack/react-start'
 import { getRequestHeaders } from '@tanstack/react-start/server'
 import type { ConnectorId } from '@quackback/ids'
@@ -96,12 +95,7 @@ export const createConnectorFn = createServerFn({ method: 'POST' })
       const host = headers.get('x-forwarded-host') ?? headers.get('host') ?? 'localhost'
       const proto = headers.get('x-forwarded-proto') ?? 'https'
       const request = new Request(`${proto}://${host}/oauth/connector/callback`, { headers })
-      const { authorizationUrl } = await startConnectorOAuth(
-        row.id,
-        request,
-        { principalId: ctx.principal.id },
-        connectorGuard(new Set(ctx.permissions))
-      )
+      const { authorizationUrl } = await startConnectorOAuth(row.id, request)
       return { ...toConnectorDTO(row), authorizationUrl }
     }
   })
@@ -117,11 +111,7 @@ export const updateConnectorFn = createServerFn({ method: 'POST' })
     const { updateConnector, toConnectorDTO } =
       await import('@/lib/server/domains/assistant/connectors/connectors.service')
     const { id, ...input } = data
-    const row = await updateConnector(
-      id as ConnectorId,
-      input,
-      connectorGuard(new Set(ctx.permissions))
-    )
+    const row = await updateConnector(id as ConnectorId, input)
     await recordAuditEvent({
       event: 'assistant.connector.updated',
       actor: actorFromAuth(ctx),
@@ -142,10 +132,7 @@ export const refreshConnectorFn = createServerFn({ method: 'POST' })
       await import('@/lib/server/domains/assistant/connectors/connectors.service')
     const { refreshConnector } =
       await import('@/lib/server/domains/assistant/connectors/connectors.health')
-    const row = await refreshConnector(
-      data.id as ConnectorId,
-      connectorGuard(new Set(ctx.permissions))
-    )
+    const row = await refreshConnector(data.id as ConnectorId)
     await recordAuditEvent({
       event: 'assistant.connector.refreshed',
       actor: actorFromAuth(ctx),
@@ -159,20 +146,14 @@ export const startConnectorOAuthFn = createServerFn({ method: 'POST' })
   .validator(idSchema)
   .handler(async ({ data }) => {
     log.info('start connector oauth')
-    const ctx = await requireAuth()
-    assertAnyPermission(ctx, AI_ANY_PERMISSIONS)
+    assertAnyPermission(await requireAuth(), AI_ANY_PERMISSIONS)
     const { startConnectorOAuth } =
       await import('@/lib/server/domains/assistant/connectors/oauth-provider')
     const headers = getRequestHeaders()
     const host = headers.get('x-forwarded-host') ?? headers.get('host') ?? 'localhost'
     const proto = headers.get('x-forwarded-proto') ?? 'https'
     const request = new Request(`${proto}://${host}/oauth/connector/callback`, { headers })
-    return startConnectorOAuth(
-      data.id as ConnectorId,
-      request,
-      { principalId: ctx.principal.id },
-      connectorGuard(new Set(ctx.permissions))
-    )
+    return startConnectorOAuth(data.id as ConnectorId, request)
   })
 
 export const deleteConnectorFn = createServerFn({ method: 'POST' })
@@ -183,7 +164,7 @@ export const deleteConnectorFn = createServerFn({ method: 'POST' })
     assertAnyPermission(ctx, AI_ANY_PERMISSIONS)
     const { deleteConnector } =
       await import('@/lib/server/domains/assistant/connectors/connectors.health')
-    await deleteConnector(data.id as ConnectorId, connectorGuard(new Set(ctx.permissions)))
+    await deleteConnector(data.id as ConnectorId)
     await recordAuditEvent({
       event: 'assistant.connector.deleted',
       actor: actorFromAuth(ctx),

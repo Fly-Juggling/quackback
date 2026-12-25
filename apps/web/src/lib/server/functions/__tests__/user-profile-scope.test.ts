@@ -45,15 +45,8 @@ vi.mock('@/lib/server/functions/workspace', () => ({
   getCurrentUserRole: vi.fn(),
 }))
 
-vi.mock('@/lib/server/domains/principals/profile-write-lock', () => ({
-  lockPrincipalForProfile: vi.fn(),
-}))
-
 vi.mock('@/lib/server/db', () => ({
   db: {
-    transaction(run: (tx: unknown) => Promise<unknown>) {
-      return run(this)
-    },
     update: () => ({
       set: () => ({
         where: () => ({

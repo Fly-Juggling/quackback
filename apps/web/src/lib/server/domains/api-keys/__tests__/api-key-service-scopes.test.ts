@@ -62,11 +62,6 @@ vi.mock('@/lib/server/domains/principals/principal.factory', () => ({
   syncPrincipalProfileById: vi.fn(),
 }))
 
-vi.mock('@/lib/server/policy/permissions', async () => ({
-  permissionsForPrincipal: async () =>
-    new Set((await import('@/lib/shared/permissions')).ALL_PERMISSIONS),
-}))
-
 const { createApiKey } = await import('../api-key.service')
 const { ValidationError } = await import('@/lib/shared/errors')
 
@@ -74,7 +69,7 @@ const CREATOR = 'principal_creator' as PrincipalId
 
 beforeEach(() => {
   vi.clearAllMocks()
-  mockFindFirst.mockResolvedValue({ role: 'admin', type: 'user', blockedAt: null })
+  mockFindFirst.mockResolvedValue({ role: 'admin' })
 })
 
 describe('createApiKey scopes', () => {
@@ -125,27 +120,6 @@ describe('createApiKey scopes', () => {
     await expect(
       createApiKey({ name: 'k', scopes: ['read:everything' as never, 'read:feedback'] }, CREATOR)
     ).rejects.toThrow(ValidationError)
-    expect(mockInsertValues).not.toHaveBeenCalled()
-  })
-
-  it('refuses personal scopes on workspace keys before creating a principal', async () => {
-    for (const scope of [
-      'read:billing',
-      'write:billing',
-      'read:access',
-      'write:access',
-      'read:account',
-      'write:account',
-      'read:exports',
-      'write:exports',
-    ] as const) {
-      await expect(
-        createApiKey(
-          { name: 'integration', kind: 'workspace', roleId: 'role_any' as RoleId, scopes: [scope] },
-          CREATOR
-        )
-      ).rejects.toThrow('Unknown API key scope')
-    }
     expect(mockInsertValues).not.toHaveBeenCalled()
   })
 

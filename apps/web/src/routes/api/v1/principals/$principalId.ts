@@ -1,4 +1,3 @@
-import { teamGrantPermissions } from '@/lib/server/domains/api/team-grants'
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
 import { withApiKeyAuth } from '@/lib/server/domains/api/auth'
@@ -145,7 +144,7 @@ export const principalHandlers = {
           // The ceiling for an assignment grant is the key's resolved set
           // (its preset capped at its creator's current permissions), and
           // the Admin role needs a key whose role is still admin.
-          granterPermissions: teamGrantPermissions(auth),
+          granterPermissions: [...auth.permissions],
           granterRole: auth.role,
         }
       )

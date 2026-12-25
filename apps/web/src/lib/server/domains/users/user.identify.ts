@@ -78,16 +78,15 @@ function changedPersonFields(
 export async function writeUserUpdates(
   userId: UserId,
   updates: Record<string, unknown>,
-  wasVerified: boolean,
-  transaction?: Transaction
+  wasVerified: boolean
 ): Promise<PersonField[]> {
   const write = (executor: Database | Transaction) =>
     executor.update(user).set(updates).where(eq(user.id, userId))
   if (updates.emailVerified !== true || wasVerified) {
-    await write(transaction ?? db)
+    await write(db)
     return []
   }
-  const verify = async (tx: Transaction): Promise<PersonField[]> => {
+  return db.transaction(async (tx) => {
     let cleared = false
     const [current] = await tx
       .select({ emailVerified: user.emailVerified })
@@ -107,8 +106,7 @@ export async function writeUserUpdates(
     }
     await write(tx)
     return cleared ? ['signup_source'] : []
-  }
-  return transaction ? verify(transaction) : db.transaction(verify)
+  })
 }
 
 /** A teammate's language is theirs: no host app sets it. */
@@ -333,71 +331,33 @@ export async function updatePortalUser(
   principalId: PrincipalId,
   input: UpdatePortalUserInput
 ): Promise<UpdatePortalUserResult> {
-  // Keep the missing-user response ahead of attribute validation. Read
-  // workspace attributes before taking any locks, then recheck the ID.
-  if (input.attributes && Object.keys(input.attributes).length > 0) {
-    await portalAccountId(principalId)
-  }
-  const attributes = await validateInputAttributes(input.attributes)
-  const { updated, fields } = await db.transaction((tx) =>
-    savePortalUser(tx, principalId, input, attributes)
-  )
-  if (fields.length > 0) await reevaluateSegmentsForPerson({ principalId }, fields, 'api_update')
-
-  return {
-    principalId,
-    userId: updated.id,
-    name: updated.name ?? updated.email?.split('@')[0] ?? 'User',
-    email: updated.email,
-    image: updated.image ?? null,
-    emailVerified: updated.emailVerified,
-    externalId: extractExternalId(updated.metadata ?? null),
-    attributes: parseUserAttributes(updated.metadata ?? null),
-    createdAt: updated.createdAt,
-    language: personLanguageOf({
-      chosen: updated.preferredLanguage,
-      detected: updated.detectedLocale,
-      identityProvider: updated.locale,
-    }),
-  }
-}
-
-async function portalAccountId(principalId: PrincipalId, tx?: Transaction): Promise<UserId> {
-  const query = (tx ?? db)
-    .select({ userId: principal.userId })
+  const principalRecord = await db
+    .select({
+      principalId: principal.id,
+      userId: principal.userId,
+    })
     .from(principal)
     .where(and(eq(principal.id, principalId), eq(principal.role, 'user')))
-  const [person] = await (tx ? query.for('no key update') : query)
-  if (!person?.userId) {
+    .limit(1)
+
+  if (principalRecord.length === 0 || !principalRecord[0].userId) {
     throw new NotFoundError(
       'USER_NOT_FOUND',
       `Portal user with principal ID ${principalId} not found`
     )
   }
-  return person.userId
-}
 
-async function savePortalUser(
-  tx: Transaction,
-  principalId: PrincipalId,
-  input: UpdatePortalUserInput,
-  { validAttrs, attrRemovals }: Awaited<ReturnType<typeof validateInputAttributes>>
-) {
-  // As in removal, lock the person before the account. If a removal or
-  // promotion has won, the old portal ID no longer authorizes an edit.
-  const userId = await portalAccountId(principalId, tx)
-  const [userRecord] = await tx
-    .select({
-      name: user.name,
-      image: user.image,
-      emailVerified: user.emailVerified,
-      preferredLanguage: user.preferredLanguage,
-      metadata: user.metadata,
-    })
-    .from(user)
-    .where(eq(user.id, userId))
-    .for(input.emailVerified === true ? 'update' : 'no key update')
-  if (!userRecord) throw new NotFoundError('USER_NOT_FOUND', 'User record not found')
+  const userId = principalRecord[0].userId
+
+  const { validAttrs, attrRemovals } = await validateInputAttributes(input.attributes)
+
+  const userRecord = await db.query.user.findFirst({
+    where: eq(user.id, userId),
+    columns: USER_COLUMNS,
+  })
+  if (!userRecord) {
+    throw new NotFoundError('USER_NOT_FOUND', 'User record not found')
+  }
 
   const userUpdates: Record<string, unknown> = {}
   if (input.name !== undefined && input.name !== userRecord.name) userUpdates.name = input.name
@@ -422,13 +382,16 @@ async function savePortalUser(
     userUpdates.metadata = metadataMergeSql(metadataUpdates, metadataRemovals)
   }
 
-  const fields: PersonField[] = []
   if (Object.keys(userUpdates).length > 0) {
     userUpdates.updatedAt = new Date()
-    const alsoChanged = await writeUserUpdates(userId, userUpdates, userRecord.emailVerified, tx)
-    fields.push(
-      ...changedPersonFields(userUpdates, userRecord.metadata, metadataUpdates, metadataRemovals),
-      ...alsoChanged
+    const alsoChanged = await writeUserUpdates(userId, userUpdates, userRecord.emailVerified)
+    await reevaluateSegmentsForPerson(
+      { principalId },
+      [
+        ...changedPersonFields(userUpdates, userRecord.metadata, metadataUpdates, metadataRemovals),
+        ...alsoChanged,
+      ],
+      'api_update'
     )
   }
 
@@ -437,15 +400,29 @@ async function savePortalUser(
   if (input.image !== undefined) principalUpdates.avatarUrl = input.image
   if (Object.keys(principalUpdates).length > 0) {
     await updatePrincipalFields({ principalId }, principalUpdates, {
-      executor: tx,
       guards: { onlyRole: 'user' },
     })
   }
 
-  const updated = await tx.query.user.findFirst({
+  const updated = (await db.query.user.findFirst({
     where: eq(user.id, userId),
     columns: USER_COLUMNS,
-  })
-  if (!updated) throw new NotFoundError('USER_NOT_FOUND', 'User record not found')
-  return { updated, fields }
+  }))!
+
+  return {
+    principalId,
+    userId: updated.id,
+    name: updated.name ?? updated.email?.split('@')[0] ?? 'User',
+    email: updated.email,
+    image: updated.image ?? null,
+    emailVerified: updated.emailVerified,
+    externalId: extractExternalId(updated.metadata ?? null),
+    attributes: parseUserAttributes(updated.metadata ?? null),
+    createdAt: updated.createdAt,
+    language: personLanguageOf({
+      chosen: updated.preferredLanguage,
+      detected: updated.detectedLocale,
+      identityProvider: updated.locale,
+    }),
+  }
 }

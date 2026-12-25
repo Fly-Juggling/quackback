@@ -7,7 +7,6 @@
  * no menu on an admin's row and no Admin choice on anyone's.
  */
 import { renderInEnglish } from '@/test/english-intl'
-import { SYSTEM_ROLE_PERMISSIONS } from '@/lib/shared/permissions'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, screen } from '@testing-library/react'
 
@@ -73,9 +72,7 @@ vi.mock('@tanstack/react-query', () => ({
 vi.mock('@/lib/client/queries/settings', () => ({
   settingsQueries: { teamMembersAndInvitations: () => ({}) },
 }))
-const permissionState = vi.hoisted(() => ({ preset: 'owner' as 'owner' | 'admin' }))
 vi.mock('@/lib/client/hooks/use-root-context', () => ({
-  usePermissions: () => new Set(SYSTEM_ROLE_PERMISSIONS[permissionState.preset]),
   useSessionContext: () => ({ user: { email: 'di@example.com' } }),
   useWorkspaceSettings: () => ({ name: 'Acme' }),
 }))
@@ -102,10 +99,7 @@ vi.mock('@/components/admin/settings/team/pending-invitations', async (original)
 
 import { MembersTab } from '../members-tab'
 
-afterEach(() => {
-  cleanup()
-  permissionState.preset = 'owner'
-})
+afterEach(cleanup)
 
 function renderAs(role: 'admin' | 'member', canManageMembers: boolean) {
   renderInEnglish(
@@ -119,15 +113,7 @@ function renderAs(role: 'admin' | 'member', canManageMembers: boolean) {
 const menusFor = (principalId: string) => screen.queryAllByTestId(`actions-${principalId}`)
 
 describe('Members tab row actions', () => {
-  it('an admin without the full Owner preset can manage a member but cannot grant Admin', () => {
-    permissionState.preset = 'admin'
-    renderAs('admin', true)
-    const menus = menusFor('principal_member')
-    expect(menus.length).toBeGreaterThan(0)
-    for (const menu of menus) expect(menu).toHaveAttribute('data-can-grant-admin', 'false')
-  })
-
-  it('an admin with the Owner preset acts on every other row and may grant Admin', () => {
+  it('an admin with member.manage acts on every other row and may grant Admin', () => {
     renderAs('admin', true)
     for (const id of ['principal_owner', 'principal_admin2', 'principal_member']) {
       expect(menusFor(id).length).toBeGreaterThan(0)

@@ -11,7 +11,7 @@ import {
   asSchema,
 } from '../openapi'
 import { TimestampSchema } from './common'
-import { conflictErrors, errorResponses, validationErrors } from './errors'
+import { errorResponses } from './errors'
 import { STATUS_CHANGE_MAX_POSTS } from '@/lib/shared/status-change-limit'
 
 const ActivitySchema = z.object({
@@ -110,9 +110,7 @@ registerPath('/posts/{postId}/merge', {
           },
         },
       },
-      ...errorResponses(403, 404),
-      ...validationErrors('INVALID_MERGE', 'INVALID_MERGE_TARGET'),
-      ...conflictErrors('ALREADY_MERGED', 'INVALID_MERGE_TARGET'),
+      ...errorResponses(400, 403, 404, 409),
     },
   },
 })
@@ -130,9 +128,7 @@ registerPath('/suggestions/{suggestionId}/accept', {
     },
     responses: {
       ...suggestionResult('accepted', 'Suggestion accepted'),
-      ...errorResponses(403, 404),
-      ...validationErrors('INVALID_MERGE', 'INVALID_MERGE_TARGET'),
-      ...conflictErrors('ALREADY_MERGED', 'INVALID_MERGE_TARGET'),
+      ...errorResponses(400, 403, 404, 409),
     },
   },
 })

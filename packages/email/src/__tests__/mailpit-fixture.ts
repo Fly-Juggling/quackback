@@ -83,22 +83,26 @@ export function useMailpitEnv(): () => void {
   }
 }
 
+/** Delete every message, so a test can assert on an empty mailbox. */
+export async function clearMailbox(): Promise<void> {
+  await fetch(`${API}/api/v1/messages`, { method: 'DELETE' })
+}
+
 /**
- * A shared mail catcher may also contain another worker's mail or messages
- * from a developer's running app. Only inspect this test's unique recipient.
+ * Wait for exactly `count` messages to arrive. SMTP delivery is asynchronous
+ * from the sender's point of view, so polling beats a fixed sleep.
  */
-export async function waitForMessageTo(address: string, timeoutMs = 5000): Promise<MailpitSummary> {
-  const query = encodeURIComponent(`to:"${address}"`)
+export async function waitForMessages(count = 1, timeoutMs = 5000): Promise<MailpitSummary[]> {
   const deadline = Date.now() + timeoutMs
+  let last: MailpitSummary[] = []
   while (Date.now() < deadline) {
-    const res = await fetch(`${API}/api/v1/search?query=${query}`)
-    if (!res.ok) throw new Error(`mailpit: search returned ${res.status}`)
+    const res = await fetch(`${API}/api/v1/messages?limit=50`)
     const body = (await res.json()) as { messages: MailpitSummary[] }
-    const match = body.messages.find((m) => m.To.some((to) => to.Address === address))
-    if (match) return match
+    last = body.messages ?? []
+    if (last.length >= count) return last
     await new Promise((r) => setTimeout(r, 100))
   }
-  throw new Error(`mailpit: expected 1 message within ${timeoutMs}ms`)
+  throw new Error(`mailpit: expected ${count} message(s), saw ${last.length} within ${timeoutMs}ms`)
 }
 
 /** Full message including rendered bodies. */

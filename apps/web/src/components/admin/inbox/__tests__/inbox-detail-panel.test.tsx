@@ -58,7 +58,7 @@ const filesHoisted = vi.hoisted(() => ({
 vi.mock('@/lib/server/functions/conversation-files', () => ({
   listConversationFilesFn: filesHoisted.listConversationFilesFn,
 }))
-vi.mock('@/components/shared/files/use-file-viewer', () => ({
+vi.mock('@/components/shared/files/file-viewer-context', () => ({
   useFileViewer: () => ({ open: filesHoisted.openViewer }),
 }))
 vi.mock('@/lib/server/functions/admin', () => ({
@@ -146,7 +146,7 @@ function renderPanel(
 ) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const ui = (props: { openCopilotToken?: number; pairHidden?: boolean }) => (
-    <IntlProvider locale="en" messages={{}}>
+    <IntlProvider locale="en-US" messages={{}}>
       <QueryClientProvider client={client}>
         <InboxDetailPanel
           item={{ kind: 'conversation', id: conversation.id }}

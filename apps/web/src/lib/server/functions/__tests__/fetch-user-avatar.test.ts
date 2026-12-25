@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { db } from '@/lib/server/db'
-import { fetchUserAvatar as serverFunction } from '../portal'
 
 /**
  * fetchUserAvatar runs in the portal, admin and widget loaders for the
@@ -52,18 +51,17 @@ type Handler = (args: {
   data: { userId: string; fallbackImageUrl?: string | null }
 }) => Promise<{ avatarUrl: string | null; hasCustomAvatar: boolean }>
 
-// Load the portal module once during test collection. A cold module graph
-// can exceed the setup hook's budget before any avatar assertion runs.
-const fetchUserAvatar = serverFunction as unknown as Handler
+let fetchUserAvatar: Handler
 
 const viewer = {
   session: { id: 'session_1' },
   user: { id: 'user_viewer', image: 'https://idp.example/me.png', imageKey: 'avatars/viewer.png' },
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks()
   hoisted.headers = new Headers()
+  fetchUserAvatar = (await import('../portal')).fetchUserAvatar as unknown as Handler
   vi.mocked(db.query.user.findFirst).mockResolvedValue({
     image: 'https://idp.example/row.png',
     imageKey: 'avatars/row.png',

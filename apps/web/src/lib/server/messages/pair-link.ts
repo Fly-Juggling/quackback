@@ -7,8 +7,6 @@
  * Kept in lib/server/messages — neutral territory both the conversation and
  * inbox domains already import — so the alias semantics exist exactly once.
  */
-import type { Actor } from '@/lib/server/policy/types'
-import { ticketFilter } from '@/lib/server/policy/tickets'
 import type { SQL } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import {
@@ -21,13 +19,6 @@ import {
   ticketConversations,
 } from '@/lib/server/db'
 
-// The interactive UI can signal that an inaccessible pair exists so an
-// agent won't create another ticket. REST summaries and counts only report
-// a ticket the caller may open, including for a workspace key.
-function listedTicket(actor: Actor) {
-  return actor.apiKeyScopes === undefined ? isNull(tickets.deletedAt) : ticketFilter(actor)
-}
-
 /**
  * "This conversation carries an active customer-ticket link" (the convergence
  * alias semantics behind the Tickets-section scopes). EXISTS keeps the outer
@@ -37,16 +28,17 @@ function listedTicket(actor: Actor) {
  * filter. The inbox nav's pair badge reads it through
  * `linkedCustomerTicketJoins` below, the same rule written as joins.
  */
-export function hasLinkedCustomerTicketSql(actor: Actor) {
+export function hasLinkedCustomerTicketSql() {
   return sql`EXISTS (
     SELECT 1 FROM ${ticketConversations} tc
-    INNER JOIN ${tickets} ON ${tickets.id} = tc.ticket_id AND ${listedTicket(actor)}
+    INNER JOIN ${tickets} t ON t.id = tc.ticket_id AND t.deleted_at IS NULL
     WHERE tc.conversation_id = ${conversations.id}
       AND tc.ticket_type = 'customer'
   )`
 }
 
 const pairLink = () => alias(ticketConversations, 'pair_link')
+const pairTicket = () => alias(tickets, 'pair_ticket')
 
 /**
  * `hasLinkedCustomerTicketSql` for a query that counts across many
@@ -55,19 +47,19 @@ const pairLink = () => alias(ticketConversations, 'pair_link')
  * customer link (`ticket_conversations_customer_uq`), so the joins never add
  * rows, and the link is read in one pass instead of probed per conversation.
  */
-export function linkedCustomerTicketJoins(actor: Actor) {
+export function linkedCustomerTicketJoins() {
   const link = pairLink()
-  const ticket = tickets
+  const ticket = pairTicket()
   return {
     link: [
       link,
       sql`${eq(link.conversationId, conversations.id)} and ${eq(link.ticketType, 'customer')}`,
     ] as const,
-    ticket: [ticket, sql`${eq(ticket.id, link.ticketId)} and ${listedTicket(actor)}`] as const,
+    ticket: [ticket, sql`${eq(ticket.id, link.ticketId)} and ${isNull(ticket.deletedAt)}`] as const,
   }
 }
 
 /** True when the joins from `linkedCustomerTicketJoins` found an active link. */
 export function hasLinkedCustomerTicketJoinedSql(): SQL {
-  return isNotNull(tickets.id)
+  return isNotNull(pairTicket().id)
 }

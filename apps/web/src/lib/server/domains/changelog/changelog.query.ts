@@ -1,5 +1,4 @@
 import type { SQL } from 'drizzle-orm'
-import { checkCursorAnchor, type CursorPolicy } from '@/lib/server/pagination'
 import {
   db,
   boards,
@@ -19,11 +18,9 @@ import {
   asc,
   desc,
   inArray,
-  ilike,
   sql,
 } from '@/lib/server/db'
 import type { BoardId, ChangelogId, PrincipalId, PostId, PostStatusId } from '@quackback/ids'
-import { escapeLike } from '@/lib/server/db/like'
 import { computeStatus } from './changelog.service'
 import { getCategoriesForEntries } from './changelog-category.service'
 import { contentJsonForClient } from '@/lib/server/content/storage-read-urls'
@@ -42,9 +39,7 @@ import type {
  * @param params - List parameters
  * @returns Paginated list of changelog entries
  */
-export async function listChangelogs(
-  params: ListChangelogParams & CursorPolicy
-): Promise<ChangelogListResult> {
+export async function listChangelogs(params: ListChangelogParams): Promise<ChangelogListResult> {
   const { status = 'all', cursor, limit = 20, sort = 'newest' } = params
   const oldestFirst = sort === 'oldest'
   const now = new Date()
@@ -58,28 +53,6 @@ export async function listChangelogs(
   if (params.search?.trim()) {
     conditions.push(
       sql`to_tsvector('english', coalesce(${changelogEntries.title}, '') || ' ' || coalesce(${changelogEntries.content}, '')) @@ websearch_to_tsquery('english', ${params.search.trim()})`
-    )
-  }
-
-  // Filter before applying the page limit. The admin search accepts partial
-  // words, literal punctuation and author names, unlike full-text search.
-  if (params.filterText?.trim()) {
-    const pattern = `%${escapeLike(params.filterText.trim())}%`
-    // Look up the author by primary key. Searching all workspace members
-    // for every keystroke can be much more expensive than scanning the entries.
-    const authorName = sql`(
-      SELECT "author"."display_name" FROM ${principal} "author"
-      WHERE "author"."id" = ${changelogEntries.principalId}
-    )`
-    conditions.push(
-      or(
-        ilike(changelogEntries.title, pattern),
-        ilike(changelogEntries.content, pattern),
-        // The editor writes Markdown escapes for punctuation such as a
-        // literal underscore. Match the visible spelling as well as the raw text.
-        sql`regexp_replace(${changelogEntries.content}, ${String.raw`\\([[:punct:]])`}, ${String.raw`\1`}, 'g') ilike ${pattern}`,
-        ilike(authorName, pattern)
-      )!
     )
   }
 
@@ -99,17 +72,16 @@ export async function listChangelogs(
   if (cursor) {
     const cursorEntry = await db.query.changelogEntries.findFirst({
       where: eq(changelogEntries.id, cursor as ChangelogId),
-      // Keep all six fractional digits so a tie is resolved by ID.
-      columns: { id: true },
-      extras: { cursorTime: sql<string>`${changelogEntries.createdAt}::text`.as('cursor_time') },
+      columns: { createdAt: true },
     })
-    checkCursorAnchor(cursorEntry, params)
     if (cursorEntry) {
-      const boundary = sql`${cursorEntry.cursorTime}::timestamptz`
       conditions.push(
         or(
-          after(changelogEntries.createdAt, boundary),
-          and(eq(changelogEntries.createdAt, boundary), after(changelogEntries.id, cursorEntry.id))
+          after(changelogEntries.createdAt, cursorEntry.createdAt),
+          and(
+            eq(changelogEntries.createdAt, cursorEntry.createdAt),
+            after(changelogEntries.id, cursor as ChangelogId)
+          )
         )!
       )
     }
@@ -209,8 +181,6 @@ export async function listChangelogs(
         : entry.featuredImageUrl,
       segmentIds: (entry.segmentIds ?? []) as ChangelogEntryWithDetails['segmentIds'],
       announceOnLauncher: entry.announceOnLauncher,
-      notifyOnPublish: entry.notifyOnPublish,
-      notificationClaimed: entry.notifiedAt !== null,
       locale: entry.locale,
       createdAt: entry.createdAt,
       updatedAt: entry.updatedAt,

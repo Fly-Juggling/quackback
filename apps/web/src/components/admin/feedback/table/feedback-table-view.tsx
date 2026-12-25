@@ -27,7 +27,6 @@ interface FeedbackTableViewProps {
   onFiltersChange: (updates: Partial<InboxFilters>) => void
   hasMore: boolean
   isLoading: boolean
-  loadError?: ReactNode
   isLoadingMore: boolean
   /** Opens a post from its row; keep it stable, or every row renders again. */
   onNavigateToPost: (id: string) => void
@@ -184,7 +183,6 @@ export function FeedbackTableView({
   onFiltersChange,
   hasMore,
   isLoading,
-  loadError,
   isLoadingMore,
   onNavigateToPost,
   onLoadMore,
@@ -288,11 +286,11 @@ export function FeedbackTableView({
     }
   }, [isSearchingForDuplicateMatches, duplicateCountsPending, isLoading, isLoadingMore, onLoadMore])
 
-  if (isLoading || loadError) {
+  if (isLoading) {
     return (
       <div className="max-w-5xl w-full">
         {headerContent}
-        {isLoading ? <TableSkeleton /> : loadError}
+        <TableSkeleton />
       </div>
     )
   }

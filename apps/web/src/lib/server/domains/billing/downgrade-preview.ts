@@ -30,14 +30,9 @@ export async function loadDowngradePreview(input: {
   planId: PlanId
   overview: BillingProjectionOverview | null
   used: Record<string, number>
-  /** Omit to fetch. Null means the caller already tried and the catalogue is offline. */
-  catalogue?: import('@/lib/server/control-plane/client').BillingCatalogue | null
 }): Promise<DowngradePreview> {
   const { fetchBillingCatalogue } = await import('@/lib/server/control-plane/client')
-  const catalogue =
-    input.catalogue === undefined
-      ? await fetchBillingCatalogue().catch(() => null)
-      : input.catalogue
+  const catalogue = await fetchBillingCatalogue().catch(() => null)
   const catalogueName = catalogue?.plans.find((plan) => plan.id === input.planId)?.name
   return {
     planId: input.planId,

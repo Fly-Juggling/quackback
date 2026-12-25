@@ -35,7 +35,6 @@ import { ROLE_PRESET_LABELS } from '@/components/admin/settings/security/identit
 import { toastError } from '@/lib/client/error-notice'
 import { usePermission } from '@/lib/client/hooks/use-permission'
 import { PERMISSIONS } from '@/lib/shared/permissions'
-import { roleValueOf, useCanGrantRole, RoleNotes } from './role-select'
 
 interface MemberActionsProps {
   principalId: string
@@ -89,11 +88,8 @@ export function MemberActions({
   // Two-factor reset and signing out everywhere are auth.manage actions.
   const canManageAuth = usePermission(PERMISSIONS.AUTH_MANAGE)
 
-  const canGrant = useCanGrantRole(canGrantAdmin)
-  const pendingAllowed = pendingRole !== null && canChangeRole && canGrant(roleValueOf(pendingRole))
-
   const handleRoleChange = async () => {
-    if (!pendingRole || !pendingAllowed) return
+    if (!pendingRole) return
     setIsLoading(true)
     try {
       await updateMemberRoleFn({
@@ -225,7 +221,7 @@ export function MemberActions({
           {canGrantAdmin && (
             <DropdownMenuItem
               className="gap-2"
-              disabled={!canChangeRole || !canGrant('admin') || isCurrent({ role: 'admin' })}
+              disabled={!canChangeRole || isCurrent({ role: 'admin' })}
               onClick={() =>
                 setPendingRole({
                   role: 'admin',
@@ -240,7 +236,7 @@ export function MemberActions({
           )}
           <DropdownMenuItem
             className="gap-2"
-            disabled={!canChangeRole || !canGrant('member') || isCurrent({ role: 'member' })}
+            disabled={!canChangeRole || isCurrent({ role: 'member' })}
             onClick={() =>
               setPendingRole({
                 role: 'member',
@@ -263,9 +259,7 @@ export function MemberActions({
               {customRoles.map((r) => (
                 <DropdownMenuItem
                   key={r.id}
-                  disabled={
-                    !canChangeRole || !canGrant(r.id) || isCurrent({ role: 'member', roleId: r.id })
-                  }
+                  disabled={!canChangeRole || isCurrent({ role: 'member', roleId: r.id })}
                   onClick={() => setPendingRole({ role: 'member', roleId: r.id, label: r.name })}
                 >
                   <span dir="auto">{r.name}</span>
@@ -322,9 +316,7 @@ export function MemberActions({
           { role: pendingRole?.label ?? '' }
         )}
         description={
-          pendingRole && !pendingAllowed ? (
-            <RoleNotes role={pendingRole} refused />
-          ) : pendingRole?.role === 'admin' ? (
+          pendingRole?.role === 'admin' ? (
             <FormattedMessage
               id="admin.settings.workspace.memberActions.becomesAdmin"
               defaultMessage={
@@ -375,7 +367,6 @@ export function MemberActions({
               )
         }
         isPending={isLoading}
-        confirmDisabled={!pendingAllowed}
         onConfirm={handleRoleChange}
       />
 

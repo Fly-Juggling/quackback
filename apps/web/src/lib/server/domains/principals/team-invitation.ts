@@ -24,7 +24,6 @@ import {
   type Transaction,
 } from '@/lib/server/db'
 import { sendInvitationEmail } from '@quackback/email'
-import { recordTeamInviteSends } from './team-invite-limit'
 import { getBaseUrl } from '@/lib/server/config'
 import {
   INVITATION_EXPIRY_MS,
@@ -34,7 +33,7 @@ import { ValidationError } from '@/lib/shared/errors'
 import type { PermissionKey } from '@/lib/shared/permissions'
 import type { Role } from '@/lib/shared/roles'
 import type { AuthContext } from '@/lib/server/functions/auth-helpers'
-import { assertCanGrantTeamRole, assertPresetGrant } from '@/lib/server/domains/roles/role.grants'
+import { assertCanGrantTeamRole } from '@/lib/server/domains/roles/role.grants'
 import { mapWithConcurrency } from '@/lib/server/utils/concurrency'
 
 /** Links minted at once; each mint writes a verification row. */
@@ -172,7 +171,6 @@ export async function assertInviteGrant(
     roleName = target.name
   }
   assertCanGrantTeamRole(role, granter.role)
-  if (!roleId) assertPresetGrant(role, granter.permissions)
   return roleName
 }
 
@@ -223,10 +221,10 @@ export async function mintTeamInvites(
 export async function insertTeamInvites(
   tx: Transaction,
   invites: readonly MintedTeamInvite[],
-  details: { role: 'admin' | 'member'; roleId?: RoleId; inviterId: UserId; sentAt?: Date }
+  details: { role: 'admin' | 'member'; roleId?: RoleId; inviterId: UserId }
 ): Promise<void> {
   if (invites.length === 0) return
-  const now = details.sentAt ?? new Date()
+  const now = new Date()
   await tx.insert(invitation).values(
     invites.map((invite) => ({
       id: invite.invitationId,
@@ -241,11 +239,6 @@ export async function insertTeamInvites(
       createdAt: now,
       magicLinkTokens: [invite.magicLinkToken],
     }))
-  )
-  await recordTeamInviteSends(
-    tx,
-    invites.map((invite) => invite.invitationId),
-    now
   )
   // A pending team invite holds a seat; recounted once the invite commits.
   await invalidatePlanLimits()

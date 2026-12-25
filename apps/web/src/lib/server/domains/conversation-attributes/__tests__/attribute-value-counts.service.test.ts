@@ -17,12 +17,6 @@ vi.mock('@/lib/server/db', async (importOriginal) => ({
 }))
 
 import { attributeValueCounts } from '../attribute-value-counts.service'
-const reportViewer = {
-  principalId: null,
-  role: 'admin',
-  principalType: 'user',
-  segmentIds: new Set<never>(),
-} as const
 import { createConversationAttribute } from '../conversation-attribute.service'
 
 const fixture = await createDbTestFixture({
@@ -64,20 +58,16 @@ describe.skipIf(!fixture.available)('attributeValueCounts (real DB, rolled back)
   afterAll(fixture.close)
 
   it('throws NOT_FOUND for an unknown key', async () => {
-    await expect(
-      attributeValueCounts({ key: 'nonexistent_key' }, reportViewer)
-    ).rejects.toMatchObject({
+    await expect(attributeValueCounts({ key: 'nonexistent_key' })).rejects.toMatchObject({
       code: 'ATTRIBUTE_NOT_FOUND',
     })
   })
 
   it('rejects a non-select attribute', async () => {
     await createConversationAttribute({ key: 'ticket_count', label: 'Count', fieldType: 'number' })
-    await expect(attributeValueCounts({ key: 'ticket_count' }, reportViewer)).rejects.toMatchObject(
-      {
-        code: 'VALIDATION_ERROR',
-      }
-    )
+    await expect(attributeValueCounts({ key: 'ticket_count' })).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+    })
   })
 
   it('counts conversations per option, incl. a null bucket for unset conversations', async () => {
@@ -96,7 +86,7 @@ describe.skipIf(!fixture.available)('attributeValueCounts (real DB, rolled back)
     await seedConversation({}) // key entirely absent
     await seedConversation({ issue_type_counts: envelope(null) }) // explicit null value
 
-    const counts = await attributeValueCounts({ key: 'issue_type_counts' }, reportViewer)
+    const counts = await attributeValueCounts({ key: 'issue_type_counts' })
     const byLabel = Object.fromEntries(counts.map((c) => [c.label, c.count]))
     expect(byLabel['Billing']).toBe(2)
     expect(byLabel['Bug']).toBe(1)
@@ -120,16 +110,10 @@ describe.skipIf(!fixture.available)('attributeValueCounts (real DB, rolled back)
     await seedConversation({ issue_type_window: envelope(billing.id) }, now)
     await seedConversation({ issue_type_window: envelope(billing.id) }, old)
 
-    const counts30 = await attributeValueCounts(
-      { key: 'issue_type_window', sinceDays: 30 },
-      reportViewer
-    )
+    const counts30 = await attributeValueCounts({ key: 'issue_type_window', sinceDays: 30 })
     expect(counts30.find((c) => c.label === 'Billing')?.count).toBe(1)
 
-    const counts90 = await attributeValueCounts(
-      { key: 'issue_type_window', sinceDays: 90 },
-      reportViewer
-    )
+    const counts90 = await attributeValueCounts({ key: 'issue_type_window', sinceDays: 90 })
     expect(counts90.find((c) => c.label === 'Billing')?.count).toBe(2)
   })
 
@@ -145,7 +129,7 @@ describe.skipIf(!fixture.available)('attributeValueCounts (real DB, rolled back)
     const old = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000)
     await seedConversation({ issue_type_default_window: envelope(billing.id) }, old)
 
-    const counts = await attributeValueCounts({ key: 'issue_type_default_window' }, reportViewer)
+    const counts = await attributeValueCounts({ key: 'issue_type_default_window' })
     expect(counts.find((c) => c.label === 'Billing')?.count).toBe(0)
     expect(counts.find((c) => c.label === 'Not set')?.count).toBe(0)
   })

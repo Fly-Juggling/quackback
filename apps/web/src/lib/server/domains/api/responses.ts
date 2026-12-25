@@ -43,8 +43,6 @@ export interface PaginationMeta {
   cursor: string | null
   hasMore: boolean
   total?: number
-  /** Article listings can page over keyword matches without a fixed ranking pool. */
-  searchMode?: 'keyword'
 }
 
 export interface ApiSuccessResponse<T> {
@@ -311,86 +309,18 @@ export function handleDomainError(error: unknown): Response {
         return validationErrorResponse(domainError.message, details)
       }
 
-      case 'INVALID_CURSOR':
-      case 'NOT_WATCHING':
-      case 'LIMIT_UNKNOWN':
-      case 'LIMIT_TOO_MANY':
-      case 'LIMIT_READ_ONLY':
-      case 'INVALID_OWNER':
-      case 'NOT_A_VOTER':
-      case 'INVALID_MERGE':
-      case 'INVALID_WATCHER':
-      case 'TRANSCRIPT_TOO_LARGE':
+      // Clients branch on this one: the assignee is not a teammate.
       case 'INVALID_ASSIGNEE':
-      case 'PROVIDER_HAS_ACCOUNTS':
-      case 'MAPPING_IDENTIFIER_ACK_REQUIRED':
-      case 'MAPPING_ADMIN_ACK_REQUIRED':
-      case 'MAPPING_UNSUPPORTED_STRIPPED':
-      case 'INTEGRATION_TARGET_REQUIRED':
-      case 'INVALID_IDP_CONFIG':
-      case 'DOMAIN_NOT_VERIFIED':
-      case 'SENDING_DOMAIN_ACTION_REFUSED':
-      case 'EMAIL_SENDER_CHOICE_REFUSED':
-      case 'ASSET_FILE_TYPE':
-      case 'SVG_NOT_SAFE':
+      // And on this one: an uploaded file is gone, so upload it again.
       case 'FILE_EXPIRED':
         return errorResponse(domainError.code, domainError.message, 400)
 
-      case 'INVITE_EXPIRED':
-      case 'SYNC_INVALID_MAPPING':
-      case 'INTEGRATION_RECONNECT_REQUIRED':
-      case 'INVALID_MERGE_TARGET':
-        return errorResponse(
-          domainError.code,
-          domainError.message,
-          'statusCode' in domainError && domainError.statusCode === 409 ? 409 : 400
-        )
-      case 'ALREADY_MERGED':
-      case 'SUPPORT_DISABLED':
-      case 'STALE_LIMITS':
-      case 'LIMIT_INACTIVE':
-      case 'STALE_REVIEW':
-      case 'SYNC_ALREADY_ENABLED':
-      case 'SYNC_USE_BOARD_RULES':
-      case 'STATUS_SYNC_WEBHOOK_EXISTS':
-      case 'INTEGRATION_NOT_ACTIVE':
-      case 'SYNC_CHANGED':
-      case 'INTEGRATION_RECONNECTED':
-      case 'WEBHOOK_CHANGED':
-      case 'LAST_SIGN_IN_METHOD':
-      case 'ADDRESS_IN_USE':
-      case 'EMAIL_DEFAULT_TEAM_MISSING':
-      case 'MAPPING_CONFLICT':
-      case 'PROVIDER_CHANGED':
-      case 'VERIFY_RATE_LIMITED':
-      case 'INVITE_HELD':
-      // Clients can resume a running export and request another after expiry.
-      case 'EXPORT_ACTIVE':
-      case 'EXPORT_NOT_READY':
-      case 'EXPORT_INVALID':
-        return errorResponse(domainError.code, domainError.message, 409)
-      case 'TICKET_TYPE_NOT_FOUND':
-        return errorResponse(domainError.code, 'Ticket type not found', 404)
-      case 'EXPORT_EXPIRED':
-        return errorResponse(domainError.code, domainError.message, 404)
       case 'DUPLICATE_SLUG':
       case 'DUPLICATE_KEY':
       case 'DUPLICATE_NAME':
       case 'CONFLICT':
         return conflictResponse(domainError.message)
 
-      // Sign-in management clients can tell a grant ceiling from missing
-      // recovery options without treating provider rejection as a retry.
-      case 'VERIFIED_SENDER_REQUIRED':
-      case 'GRANT_CEILING':
-      case 'RECOVERY_CODES_REQUIRED':
-        return errorResponse(domainError.code, domainError.message, 403)
-      case 'SSO_TEST_REQUIRED':
-        return errorResponse(
-          domainError.code,
-          domainError.message,
-          'statusCode' in domainError && domainError.statusCode === 400 ? 400 : 403
-        )
       case 'FORBIDDEN':
       case 'UNAUTHORIZED':
         return forbiddenResponse(domainError.message)
@@ -403,22 +333,6 @@ export function handleDomainError(error: unknown): Response {
         // code string wasn't explicitly listed above (e.g. custom ForbiddenError codes)
         if ('statusCode' in domainError) {
           const s = (domainError as { statusCode: number }).statusCode
-          if (s === 413 && domainError.code === 'PAYLOAD_TOO_LARGE')
-            return errorResponse(domainError.code, domainError.message, 413)
-          if (s === 503 && domainError.code === 'SENDING_DOMAIN_ACTION_FAILED')
-            return errorResponse(
-              domainError.code,
-              'Could not complete the sending domain action.',
-              503
-            )
-          if (s === 503 && domainError.code === 'TEST_EMAIL_NOT_SENT')
-            return errorResponse(domainError.code, 'Could not send the test email.', 503)
-          if (s === 503 && domainError.code === 'STORAGE_NOT_CONFIGURED')
-            return errorResponse(
-              domainError.code,
-              'Configure file storage before uploading assets.',
-              503
-            )
           if (s === 400) return validationErrorResponse(domainError.message)
           if (s === 403) return forbiddenResponse(domainError.message)
           if (s === 404) {
@@ -461,8 +375,7 @@ export function parsePaginationParams(url: URL): {
  * opaque cursors. While this provides a stable API, it has known limitations:
  *
  * - Offset pagination can be slow for large datasets (>100K rows)
- * - A boundary ID detects shifts at the previous page end. Other changes
- *   within a page can still affect a live list.
+ * - Items may be skipped/duplicated if data changes between requests
  *
  * For production scale, consider migrating to keyset pagination using a
  * (createdAt, id) tuple. This would require service layer changes but
@@ -470,10 +383,11 @@ export function parsePaginationParams(url: URL): {
  */
 
 /**
- * Carry the previous row ID when available. Older readers can still use offset.
+ * Encode a cursor from offset value
+ * Uses base64 encoding of JSON for flexibility
  */
-export function encodeCursor(offset: number, anchor?: string): string {
-  return Buffer.from(JSON.stringify({ offset, anchor })).toString('base64url')
+export function encodeCursor(offset: number): string {
+  return Buffer.from(JSON.stringify({ offset })).toString('base64url')
 }
 
 /**
@@ -481,16 +395,11 @@ export function encodeCursor(offset: number, anchor?: string): string {
  * Returns 0 if cursor is invalid or not provided
  */
 export function decodeCursor(cursor?: string): number {
-  return decodeOffsetCursor(cursor).offset
-}
-
-export function decodeOffsetCursor(cursor?: string): { offset: number; anchor?: string } {
-  if (!cursor) return { offset: 0 }
+  if (!cursor) return 0
   try {
-    const { offset, anchor } = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf-8'))
-    if (!Number.isSafeInteger(offset) || offset < 1) return { offset: 0 }
-    return typeof anchor === 'string' ? { offset, anchor } : { offset }
+    const decoded = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf-8'))
+    return typeof decoded.offset === 'number' && decoded.offset >= 0 ? decoded.offset : 0
   } catch {
-    return { offset: 0 }
+    return 0
   }
 }

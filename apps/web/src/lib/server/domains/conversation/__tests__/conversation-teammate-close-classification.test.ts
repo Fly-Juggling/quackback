@@ -63,7 +63,7 @@ vi.mock('@/lib/server/db', async (importOriginal) => {
       setPayload = payload
       return c
     }
-    c.for = c.limit = async () => [conversationRow]
+    c.limit = async () => [conversationRow]
     // update(...).set({status, ...}).where().returning() reflects the
     // requested status, matching the real UPDATE this mocks.
     c.returning = async () => [{ ...conversationRow, ...setPayload }]
@@ -72,9 +72,6 @@ vi.mock('@/lib/server/db', async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import('@/lib/server/db')>()),
     db: {
-      transaction<T>(run: (tx: unknown) => Promise<T>) {
-        return run(this)
-      },
       select: () => chain(),
       update: () => chain(),
       insert: () => chain(),

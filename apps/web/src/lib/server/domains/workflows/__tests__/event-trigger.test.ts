@@ -81,24 +81,21 @@ describe('eventToWorkflowTrigger', () => {
     })
   })
 
-  it.each([
-    'conversation.status_changed',
-    'conversation.priority_changed',
-    'conversation.assigned',
-    'conversation.csat_submitted',
-    'conversation.csat_changed',
-  ])('uses the conversation customer for %s', (type) => {
+  it('maps agent-driven conversation events (no subject, no message)', () => {
     const event = {
       ...base,
-      type,
+      type: 'conversation.status_changed',
       actor: userActor,
-      data: { conversation: { id: 'conversation_3' } },
+      data: {
+        conversation: { id: 'conversation_3' },
+        previousStatus: 'open',
+        newStatus: 'snoozed',
+      },
     } as unknown as EventData
-    const trigger = eventToWorkflowTrigger(event)
-    expect(trigger?.subjectPrincipalId).toBeUndefined()
-    expect(trigger).toMatchObject({
-      triggerType: type,
+    expect(eventToWorkflowTrigger(event)).toMatchObject({
+      triggerType: 'conversation.status_changed',
       conversationId: 'conversation_3',
+      subjectPrincipalId: null,
       message: null,
     })
   })
@@ -253,11 +250,11 @@ describe('eventToWorkflowTrigger: ticket triggers', () => {
 
   it('maps ticket.created to the resolved conversationId when given one', () => {
     const trigger = eventToWorkflowTrigger(ticketCreated(), 'conversation_9' as never)
-    expect(trigger?.subjectPrincipalId).toBeUndefined()
     expect(trigger).toMatchObject({
       triggerType: 'ticket.created',
       conversationId: 'conversation_9',
       actorType: 'user',
+      subjectPrincipalId: null,
       message: null,
     })
     expect(trigger?.allowServiceActor).toBeUndefined()
@@ -272,7 +269,6 @@ describe('eventToWorkflowTrigger: ticket triggers', () => {
       ticketStatusChanged('open', 'closed'),
       'conversation_9' as never
     )
-    expect(trigger?.subjectPrincipalId).toBeUndefined()
     expect(trigger).toMatchObject({
       triggerType: 'ticket.status_changed',
       conversationId: 'conversation_9',

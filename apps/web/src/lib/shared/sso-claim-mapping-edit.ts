@@ -450,26 +450,9 @@ function storedRoleRules(mapping: unknown): unknown[] {
  * give; an untouched role section grants nothing new.
  */
 export function roleRuleGrantsToCheck(before: unknown, after: unknown): string[] {
-  if (!roleSectionChanged(before, after)) return []
-  return roleRuleRoleIds(after)
-}
-
-/** A plain member rule grants the full Manager preset. A custom role on
- * that same tier grants only its own bundle. */
-export function roleRulePresetsToCheck(before: unknown, after: unknown): ('admin' | 'member')[] {
-  if (!roleSectionChanged(before, after)) return []
-  const presets = new Set<'admin' | 'member'>()
-  for (const rule of storedRoleRules(after)) {
-    if (!isRecord(rule)) continue
-    if (rule.role === 'admin') presets.add('admin')
-    if (rule.role === 'member' && !isRoleRuleRoleId(rule.roleId)) presets.add('member')
-  }
-  return [...presets]
-}
-
-export function roleSectionChanged(before: unknown, after: unknown) {
   const section = (m: unknown) => (isRecord(m) ? m.role : undefined)
-  return !storedJsonEqual(section(before), section(after))
+  if (storedJsonEqual(section(before), section(after))) return []
+  return roleRuleRoleIds(after)
 }
 
 export function roleRuleRoleIds(mapping: unknown, opts: { newSince?: unknown } = {}): string[] {
@@ -495,8 +478,7 @@ export type RoleRuleGrantCheck = (
   before: unknown,
   after: unknown,
   /** The server transaction the save runs in, when there is one. */
-  executor?: unknown,
-  defaultGrant?: 'admin' | 'member' | 'user'
+  executor?: unknown
 ) => Promise<{ adminTierRoleIds: ReadonlySet<string> }>
 
 export function sourcesAreDefault(sources: IdentitySource[] | undefined): boolean {

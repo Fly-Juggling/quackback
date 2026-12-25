@@ -319,23 +319,13 @@ function getSmtpTransporter(): Transporter {
     const port = parseInt(getEnv('EMAIL_SMTP_PORT') || '587', 10)
     const secure = getEnv('EMAIL_SMTP_SECURE') === 'true'
     log.info({ host, port, secure }, 'initializing smtp transporter')
-    // Concurrent inbox alerts share one bounded set of connections. The pool
-    // keeps its own requeue: it only moves a message to another connection
-    // when a reused one closed before a byte of the message was sent, so it
-    // cannot send twice, and no caller retries that failure.
     smtpTransporter = nodemailer.createTransport({
-      pool: true,
-      maxConnections: 5,
-      idleTimeout: 5_000,
       host,
       port,
       secure,
       connectionTimeout: 10_000,
       greetingTimeout: 10_000,
-      // The relay may already have delivered the message while we wait for
-      // its final 250 reply. A short timeout here makes the job send it again.
-      // Allow a minute of inactivity while keeping connection setup bounded.
-      socketTimeout: 60_000,
+      socketTimeout: 15_000,
       auth:
         getEnv('EMAIL_SMTP_USER') || getEnv('EMAIL_SMTP_PASS')
           ? {
@@ -782,8 +772,14 @@ async function dispatch(
       ...ledgerFields(options),
     })
   } catch (error) {
-    // The pool discards a failed connection. Replacing the whole pool on
-    // timeout would bypass the limit while existing sends are still queued.
+    // Reset transporter on connection errors so next attempt creates a fresh connection
+    if (
+      error instanceof Error &&
+      'code' in error &&
+      (error as { code: string }).code === 'ETIMEDOUT'
+    ) {
+      smtpTransporter = null
+    }
     log.error({ err: error, provider: 'smtp' }, 'email send failed')
     recordOutboundLog({
       direction: 'outbound',

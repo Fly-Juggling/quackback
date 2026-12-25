@@ -10,7 +10,7 @@ import type { EntityExporter } from '../types'
 
 async function fetchVotes(offset: number, limit: number) {
   const page = await db.query.postVotes.findMany({
-    orderBy: [asc(postVotes.createdAt), asc(postVotes.id)],
+    orderBy: asc(postVotes.createdAt),
     offset,
     limit,
     columns: { id: true, postId: true, principalId: true, sourceType: true, createdAt: true },

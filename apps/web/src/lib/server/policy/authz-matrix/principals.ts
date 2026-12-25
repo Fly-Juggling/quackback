@@ -18,8 +18,8 @@
  * intersected with its stored scopes, on both REST (permission-to-scope
  * mapping) and MCP (per-tool scope guards). The scoped_api_key class models a
  * read-only key through the same `scopeForPermission` mapping the runtime
- * uses. Legacy keys retain the complete set of shared grants, which
- * excludes opt-in billing and access administration.
+ * uses; only null-scope legacy keys retain full owner authority
+ * (full_api_key).
  */
 import { resolveActorPermissions } from '@/lib/server/policy/permissions'
 import {
@@ -74,8 +74,6 @@ export interface PrincipalClass {
   isTeamMember: boolean
   /** Holds a valid principal, so bare (END_USER) requireAuth gates admit it. */
   isAuthenticatedPrincipal: boolean
-  /** REST and MCP grants are distinct. Opt-in domains cannot travel to MCP. */
-  restScopes?: ReadonlySet<string>
   /** Effective MCP scopes, or null when the class never reaches MCP. */
   mcpScopes: ReadonlySet<string> | null
   note?: string
@@ -174,7 +172,6 @@ export const PRINCIPAL_CLASSES: PrincipalClass[] = [
     permissions: permissionsWithinScopes(perms('admin'), READ_ONLY_KEY_SCOPES),
     isTeamMember: true,
     isAuthenticatedPrincipal: false,
-    restScopes: READ_ONLY_KEY_SCOPES,
     mcpScopes: READ_ONLY_KEY_SCOPES,
     note: 'Stored scopes are enforced on REST (permission-to-scope mapping) and MCP (per-tool scope guards): a read-only key cannot write.',
   },
@@ -185,12 +182,11 @@ export const PRINCIPAL_CLASSES: PrincipalClass[] = [
     principalType: 'service',
     authMethod: 'api-key',
     channels: KEY_CHANNELS,
-    permissions: permissionsWithinScopes(perms('admin'), new Set(API_KEY_SCOPES)),
+    permissions: perms('admin'),
     isTeamMember: true,
     isAuthenticatedPrincipal: false,
-    restScopes: new Set(API_KEY_SCOPES),
     mcpScopes: new Set(ALL_MCP_SCOPES),
-    note: 'A legacy key has all shared scopes. Billing and access management require explicit personal grants.',
+    note: 'A legacy key with NULL stored scopes (or one granted every scope): full owner authority.',
   },
   {
     id: 'oauth_client',

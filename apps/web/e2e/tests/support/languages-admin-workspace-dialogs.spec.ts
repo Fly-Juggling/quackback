@@ -49,13 +49,10 @@ test.describe('workspace settings dialogs in the teammate language', () => {
         test.setTimeout(180_000)
         const words = catalogue(locale)
         const workspace = await workspaceName()
-        // The viewer needs the Admin tier as well as the owner permissions
-        // to see both translated presets in the role menu.
-        const { context, page, mate } = await adminPage(
-          browser,
-          (opts) => newTeammate({ ...opts, principalRole: 'admin' }),
-          { chosen: locale, roleKey: 'owner' }
-        )
+        const { context, page, mate } = await adminPage(browser, newTeammate, {
+          chosen: locale,
+          roleKey: 'owner',
+        })
         try {
           const admin = await personApi(playwright, 'admin')
           provider = await createProvider(admin, marker, { enabled: false })
@@ -149,22 +146,11 @@ test.describe('workspace settings dialogs in the teammate language', () => {
           await expect(
             menu.getByText(words['admin.settings.workspace.memberActions.changeRole'])
           ).toBeVisible()
-          // Custom role names are user content. Exercise a translated preset
-          // even when another test has created roles with English names.
-          const preset = menu
-            .getByRole('menuitem', {
-              name: words['admin.settings.workspace.roleOutcome.admin'],
-              exact: true,
-            })
-            .or(
-              menu.getByRole('menuitem', {
-                name: words['admin.settings.workspace.roleOutcome.member'],
-                exact: true,
-              })
-            )
-            .and(menu.locator(':not([aria-disabled="true"]):not([data-disabled])'))
+          // The first role the member does not hold (the held one is disabled).
+          await menu
+            .locator('[role="menuitem"]:not([aria-disabled="true"]):not([data-disabled])')
             .first()
-          await preset.click({ timeout: 20_000 })
+            .click({ timeout: 20_000 })
           const confirm = page.getByRole('alertdialog').or(page.getByRole('dialog'))
           await expect(
             confirm.getByText(

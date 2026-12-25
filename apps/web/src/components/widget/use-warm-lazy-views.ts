@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect } from 'react'
 
 /**
  * Warm the widget's lazy view chunks once the widget is in front of someone,
@@ -13,22 +13,13 @@ import { useEffect, useRef } from 'react'
  * idle moment so they never compete with first paint.
  */
 export function useWarmLazyViews(loaders: readonly (() => Promise<unknown>)[]): void {
-  // Ticket eligibility may settle before or after the first idle callback.
-  // Keep that first open across changes and only warm new views.
-  const opened = useRef(false)
-  const warmed = useRef(new Set<() => Promise<unknown>>())
-
   useEffect(() => {
     let started = false
     let idleHandle: number | undefined
     let timer: number | undefined
 
     const warm = () => {
-      for (const load of loaders) {
-        if (warmed.current.has(load)) continue
-        warmed.current.add(load)
-        void load().catch(() => {})
-      }
+      for (const load of loaders) void load().catch(() => {})
     }
     const onMessage = (event: MessageEvent) => {
       if (event.source !== window.parent) return
@@ -42,7 +33,6 @@ export function useWarmLazyViews(loaders: readonly (() => Promise<unknown>)[]): 
     function start() {
       if (started) return
       started = true
-      opened.current = true
       detach()
       if (typeof window.requestIdleCallback === 'function') {
         idleHandle = window.requestIdleCallback(warm, { timeout: 3000 })
@@ -51,7 +41,7 @@ export function useWarmLazyViews(loaders: readonly (() => Promise<unknown>)[]): 
       }
     }
 
-    if (opened.current || window.parent === window) {
+    if (window.parent === window) {
       start()
     } else {
       window.addEventListener('message', onMessage)

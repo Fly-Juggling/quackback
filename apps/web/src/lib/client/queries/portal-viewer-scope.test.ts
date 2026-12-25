@@ -123,6 +123,7 @@ describe('removeViewerScopedPortalQueries', () => {
       expect.arrayContaining([
         ['portal', 'tags'],
         ['portal', 'boards'],
+        ['portal', 'boardCapabilities'],
         ['portal', 'data'],
         ['portal', 'posts'],
         ['portal', 'post'],

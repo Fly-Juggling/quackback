@@ -16,8 +16,6 @@
 import { db, eq, and, or, isNull, posts, boards, postComments } from '@/lib/server/db'
 import { type BoardId, type PostCommentId, type PostId } from '@quackback/ids'
 import { NotFoundError, ForbiddenError } from '@/lib/shared/errors'
-import { can } from '@/lib/server/policy/authorize'
-import { PERMISSIONS } from '@/lib/shared/permissions'
 import { notTestPrincipal } from '@/lib/server/test-data'
 import {
   canViewPost,
@@ -239,7 +237,7 @@ export async function assertCommentViewable(
 
   // Private comments are team-only. Non-team actors must not even know
   // the comment exists — same NotFoundError shape.
-  if (row.isPrivate && (!isTeamActor(actor) || !can(actor, PERMISSIONS.COMMENT_VIEW_PRIVATE))) {
+  if (row.isPrivate && !isTeamActor(actor)) {
     throw new NotFoundError('COMMENT_NOT_FOUND', `Comment ${commentId} not found`)
   }
   return { boardId: row.boardId, boardReadOnly: row.boardReadOnly, access: row.access }

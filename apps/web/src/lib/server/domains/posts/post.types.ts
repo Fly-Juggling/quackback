@@ -154,9 +154,8 @@ export interface InboxPostListParams {
   /** Filter to posts whose author user email matches (case-insensitive). */
   authorEmail?: string
   search?: string
-  /** REST filters can carry validated ISO timestamps with microsecond precision. */
-  dateFrom?: Date | string
-  dateTo?: Date | string
+  dateFrom?: Date
+  dateTo?: Date
   minVotes?: number
   minComments?: number
   /** Filter by team response state */

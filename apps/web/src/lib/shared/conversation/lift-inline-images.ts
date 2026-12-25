@@ -63,8 +63,6 @@ function stripImages(
   const next = node.content
     .map((child) => stripImages(child, collected, seen, slotsLeft))
     .filter((child): child is TiptapContent => child != null)
-  // A paragraph that held only images has nothing left to show.
-  if (node.type === 'paragraph' && next.length === 0) return null
   return next.length === node.content.length && next.every((c, i) => c === node.content![i])
     ? node
     : { ...node, content: next }

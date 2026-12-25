@@ -275,7 +275,6 @@ describe('a note written through the API', () => {
   })
 
   it('still mentions a teammate when the same note holds malformed ids', async () => {
-    const badId = 'principal_01m9zzzzzzzzzzzzzzzzzzzzzz'
     const token = await workspaceKey()
     const mate = await seedPerson('Casey Mate', 'member')
     const { conversation } = await seedConversation({})
@@ -285,14 +284,13 @@ describe('a note written through the API', () => {
       token,
       { conversationId: conversation.id as ConversationId },
       `[@ id="${mate.id}" label="Casey Mate"] with [@ id="foo" label="Foo"] and ` +
-        `[@ id="${badId}" label="Bad"]`
+        `[@ id="principal_01m9zzzzzzzzzzzzzzzzzzzzzz" label="Bad"]`
     )
 
     expect(await mentionRows(note.id)).toEqual([mate.id])
     const doc = await storedDoc(note.id)
     expect(doc).toContain(' with @Foo and @Bad')
-    expect(doc).toContain(mate.id)
-    expect(doc).not.toContain(badId)
+    expect(doc).not.toContain('principal_01m9z')
     const bells = await ringBells()
     expect(bells.map((b) => b.principalId)).toEqual([mate.id])
   })

@@ -41,11 +41,7 @@ export default defineConfig({
       '**/.claude/**',
       // Mutation-test sandboxes: copies of the tree a mutation run works in.
       '**/.stryker-tmp/**',
-      // The live API job runs these with a seeded server and the web Vitest config.
-      // Other integration suites use local fixtures and belong in the root suite.
-      'apps/web/src/lib/server/domains/api/__tests__/api-integration.test.ts',
-      'apps/web/src/lib/server/domains/api/__tests__/api-integration-advanced.test.ts',
-      'apps/web/src/lib/server/domains/api/__tests__/webhooks-integration.test.ts',
+      '**/*-integration.test.ts',
       // Widget package has its own vitest.config.ts with happy-dom — run via
       // `bun run --cwd packages/widget test`. Don't double-run from the root.
       'packages/widget/**',

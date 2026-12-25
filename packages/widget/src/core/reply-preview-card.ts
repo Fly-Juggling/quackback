@@ -277,8 +277,7 @@ export function createReplyPreviewCard(opts: ReplyPreviewCardOptions): ReplyPrev
   Object.assign(headerName.style, { fontWeight: '600' })
   const headerCount = document.createElement('span')
   Object.assign(headerCount.style, { flexShrink: '0', fontWeight: '600' })
-  header.appendChild(headerText)
-  header.appendChild(headerCount)
+  header.append(headerText, headerCount)
   // Placed and sized as the What's new card's ×: a 32px target.
   const dismiss = document.createElement('button')
   dismiss.type = 'button'
@@ -297,9 +296,7 @@ export function createReplyPreviewCard(opts: ReplyPreviewCardOptions): ReplyPrev
     cursor: 'pointer',
     transition: 'opacity 150ms ease',
   })
-  head.appendChild(avatar)
-  head.appendChild(header)
-  head.appendChild(dismiss)
+  head.append(avatar, header, dismiss)
 
   // The replies, each a button that opens the conversation.
   const stack = document.createElement('div')
@@ -345,13 +342,10 @@ export function createReplyPreviewCard(opts: ReplyPreviewCardOptions): ReplyPrev
     borderRadius: '50%',
   })
   send.innerHTML = UP_ARROW
-  pill.appendChild(pillText)
-  pill.appendChild(send)
-  foot.appendChild(pill)
+  pill.append(pillText, send)
+  foot.append(pill)
 
-  card.appendChild(head)
-  card.appendChild(stack)
-  card.appendChild(foot)
+  card.append(head, stack, foot)
   opts.mount.appendChild(card)
 
   const open = () => {
@@ -473,9 +467,7 @@ export function createReplyPreviewCard(opts: ReplyPreviewCardOptions): ReplyPrev
       return
     }
     headerName.textContent = name
-    headerText.appendChild(document.createTextNode(words.slice(0, at)))
-    headerText.appendChild(headerName)
-    headerText.appendChild(document.createTextNode(words.slice(at + name.length)))
+    headerText.append(words.slice(0, at), headerName, words.slice(at + name.length))
   }
 
   function bubble(text: string, full: boolean): HTMLButtonElement {

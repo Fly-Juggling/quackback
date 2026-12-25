@@ -8,9 +8,6 @@
  *   - sendVisitorMessage: the conversation owner posts (senderType 'visitor').
  *   - sendAgentMessage:    a team member replies (senderType 'agent').
  */
-import { loadReplyProfiles } from '../principals/principal-display'
-import type { ConversationStatusOrigin } from '@/lib/server/events/types'
-import { writeEventsToOutbox } from '@/lib/server/events/outbox-dispatch'
 import {
   db,
   eq,
@@ -32,7 +29,6 @@ import {
   type ConversationMessageMetadata,
 } from '@/lib/server/db'
 import { resolveBlockReply, type BlockReplyInput, type ResolvedBlockReply } from './block-reply'
-import { prepareConversationAssignee } from '../principals/inbox-assignment'
 import { isTeamMember } from '@/lib/shared/roles'
 import type {
   ConversationAttachment,
@@ -41,8 +37,7 @@ import type {
   Team,
   Transaction,
 } from '@/lib/server/db'
-import { recordTeamChange, teamSkipReason, type TeamWatch } from './routing/team-watch'
-import { getTeam, setRoundRobinCursor } from '@/lib/server/domains/teams'
+import { getTeam } from '@/lib/server/domains/teams'
 import { isBlocked } from '@/lib/server/domains/principals/blocking'
 import type {
   ConversationId,
@@ -129,10 +124,8 @@ import {
   authorFromInput,
   resolveAuthor,
   resolveAuthorAudiences,
-  enrichMessageForAgent,
 } from './conversation.query'
 import {
-  recordVisitorEvents,
   emitConversationCreated,
   emitMessageCreated,
   emitMessageNoteCreated,
@@ -159,7 +152,6 @@ import type {
   SendAgentMessageResult,
 } from './conversation.types'
 import { logger } from '@/lib/server/logger'
-import { ReplyAlreadySentError, claimReply, sentReplyId } from './reply-receipt'
 import { activeTestOwnerOf, notTestPrincipal, testOwnerOf } from '@/lib/server/test-data'
 
 const log = logger.child({ component: 'conversation' })
@@ -399,10 +391,11 @@ export async function sendVisitorMessage(
   // no webhook, workflow or SLA clock), no inbox update and no routing. The
   // sender is the visitor's own real address, else one they gave before the
   // chat. Only the AI classifier runs after the create.
-  const visitorEmail = normalizeEmail(input.visitorEmail)
   const spamSenderEmail = input.conversationId
     ? null
-    : (normalizeEmail(realEmail(author.email) ?? undefined) ?? visitorEmail ?? null)
+    : (normalizeEmail(realEmail(author.email) ?? undefined) ??
+      normalizeEmail(input.visitorEmail) ??
+      null)
   // Only an address the visitor proved they own may match the workspace trust
   // list. One typed before the chat still keys the burst rule, but proves
   // nothing about who they are.
@@ -426,21 +419,6 @@ export async function sendVisitorMessage(
   // closed and in Spam with no alerts — see isHeldInSpam.
   let heldInSpam = false
   const txResult = await db.transaction(async (tx) => {
-    // Email capture updates the visitor as well as the conversation. Lock the
-    // visitor first, as a merge or removal does, even for a new thread or a rating.
-    if (visitorEmail) {
-      const [visitor] = await tx
-        .select({ id: principal.id })
-        .from(principal)
-        .where(eq(principal.id, author.principalId))
-        .for('no key update')
-      if (!visitor) {
-        if (input.conversationId) {
-          throw new NotFoundError('CONVERSATION_NOT_FOUND', 'Conversation not found')
-        }
-        throw new NotFoundError('PRINCIPAL_NOT_FOUND', 'Visitor not found')
-      }
-    }
     let conversation: Conversation
     if (input.conversationId) {
       const [existing] = await tx
@@ -528,7 +506,10 @@ export async function sendVisitorMessage(
 
     // Capture a pre-chat email once, only when none is recorded yet — a later
     // send can't overwrite an address the visitor already gave.
-    const captureEmail = conversation.visitorEmail ? undefined : visitorEmail
+    const captureEmail =
+      !conversation.visitorEmail && input.visitorEmail
+        ? normalizeEmail(input.visitorEmail)
+        : undefined
 
     // SF3: a matched structured reply (resolvedBlockReply non-null) answering
     // a block posted on an already-closed conversation is the intended
@@ -600,20 +581,7 @@ export async function sendVisitorMessage(
         .where(and(eq(principal.id, author.principalId), isNull(principal.contactEmail)))
     }
 
-    // A spam hold suppresses both the workflow and the other event consumers.
-    const considerAssistant =
-      shouldConsiderAssistant(updated, priorStatus) &&
-      message.metadata?.blockReply?.kind !== 'buttons'
-    const outbox =
-      filedInInsert || heldInSpam
-        ? undefined
-        : await recordVisitorEvents(tx, actor, author, message, updated, created, considerAssistant)
-    return {
-      conversation: updated,
-      message,
-      releaseEvents: outbox?.release,
-      answerDirectly: considerAssistant && !outbox?.deferred,
-    }
+    return { conversation: updated, message }
   })
 
   const authored = await resolveAuthorAudiences(author)
@@ -689,7 +657,13 @@ export async function sendVisitorMessage(
     attachments,
   })
 
-  await txResult.releaseEvents?.()
+  if (created) {
+    void emitConversationCreated(actor, author, txResult.conversation)
+  }
+  // `created` is exactly notifyVisitorMessage's own isFirstMessage above —
+  // the team bell's anti-spam gate (WO-3 slice 5) now reads it off this
+  // event instead of a direct call.
+  void emitMessageCreated(actor, author, txResult.message, txResult.conversation, created)
 
   // A customer message on a conversation paired with a customer ticket is a
   // reply on that ticket: signal ticket.replied, so the ticket's watchers get
@@ -741,9 +715,7 @@ export async function sendVisitorMessage(
   // `let_assistant_answer` action is NOT gated — a graph that deliberately
   // hands a thread to Quackback AI is the workspace's own choice, and the intake
   // table's "workflows FIRE" row keeps those graphs working.
-  // A button belongs to its menu. When workflow dispatch owns the
-  // decision, it will apply this same pairing gate after both events.
-  if (txResult.answerDirectly) {
+  if (shouldConsiderAssistant(txResult.conversation, priorStatus)) {
     void isPairedWithCustomerTicket(txResult.conversation.id)
       .then((paired) => {
         if (paired) return undefined
@@ -931,49 +903,6 @@ export interface SendAgentMessageOptions extends SystemCascadeOptions {
   /** A shared card (a post or ticket embed), not a reply, so it signals
    *  nothing on the ticket. */
   card?: boolean
-  /** The composer's receipt for this send attempt (`replyReceiptKey`). A
-   *  second send with the same key stores nothing and tells nobody: it returns
-   *  the first send's message, marked `alreadySent`. */
-  receiptKey?: string
-}
-
-/**
- * What an earlier send of this attempt stored, as the sender's inbox reads it
- * now. Null when no send of the attempt has committed. A caller passing a
- * `receiptKey` to `sendAgentMessage` asks this first, after its own visibility
- * check and before any costly work (translating the reply); `sendAgentMessage`
- * relies on its claim and reads the receipt only when that claim is lost.
- */
-export async function findSentAgentReply(
-  receiptKey: string,
-  agent: ConversationAuthorInput
-): Promise<SendAgentMessageResult | null> {
-  const messageId = await sentReplyId(receiptKey)
-  if (!messageId) return null
-  const [row] = await db
-    .select({ message: conversationMessages, conversation: conversations })
-    .from(conversationMessages)
-    .innerJoin(conversations, eq(conversations.id, conversationMessages.conversationId))
-    .where(eq(conversationMessages.id, messageId))
-    .limit(1)
-  if (!row) return null
-  const [authored, conversation] = await Promise.all([
-    resolveAuthorAudiences(agent),
-    conversationToDTO(row.conversation, 'agent'),
-  ])
-  const message = await enrichMessageForAgent(
-    toMessageDTO(row.message, authored.supportAuthor),
-    agent.principalId
-  )
-  return {
-    conversation,
-    message: {
-      ...message,
-      translatedFrom: row.message.metadata?.translatedFrom ?? null,
-      channelDelivery: row.message.metadata?.channelDelivery ?? null,
-    },
-    alreadySent: true,
-  }
 }
 
 /**
@@ -999,14 +928,7 @@ export async function sendAgentMessage(
   if (!decision.allowed) throw new ForbiddenError('FORBIDDEN', decision.reason)
   // A conversation the actor cannot see is NotFound before anything is
   // written, so the reply neither lands nor claims it.
-  const visible = opts?.systemCascade
-    ? null
-    : await assertConversationVisible(conversationId, actor)
-
-  // Every caller with a receipt has already read it (before translating, or
-  // on the ticket side), so a retry that gets here is an overlapping send: the
-  // claim in the transaction below stops it without a second read here.
-  const receiptKey = opts?.receiptKey
+  if (!opts?.systemCascade) await assertConversationVisible(conversationId, actor)
 
   const attachments = await resolveAttachments(rawAttachments, {
     principalId: agent.principalId,
@@ -1028,15 +950,7 @@ export async function sendAgentMessage(
     attachments.length > 0 || !!fallbackLabel
   )
 
-  // Read the sender, visitor and current assignee together. The transaction
-  // still decides ownership from the conversation it actually writes.
-  const profiles = await loadReplyProfiles([
-    agent.principalId,
-    visible?.visitorPrincipalId,
-    visible?.assignedAgentPrincipalId,
-  ])
-  const authored = await resolveAuthorAudiences(agent, profiles.audiences)
-  const sendTx = db.transaction(async (tx) => {
+  const txResult = await db.transaction(async (tx) => {
     const [existing] = await tx
       .select()
       .from(conversations)
@@ -1073,9 +987,6 @@ export async function sendAgentMessage(
         metadata: Object.keys(metadata).length > 0 ? metadata : null,
       })
       .returning()
-    // An overlapping send of the same attempt committed first: this one stops
-    // here and its insert rolls back.
-    if (receiptKey) await claimReply(receiptKey, message!.id, tx)
     await linkFilesToMessage(tx, attachments, message!.id)
 
     const agentNextStatus = applyAgentReopenStatus(
@@ -1110,56 +1021,22 @@ export async function sendAgentMessage(
       .where(eq(conversations.id, conversationId))
       .returning()
 
-    // A retry with the same receipt returns the saved reply without running
-    // this send again. Both events must be durable when that receipt appears.
-    const claimed = currentOwner === null && owner !== existing.assignedAgentPrincipalId
-    await writeEventsToOutbox(tx, async (collect) => {
-      await emitMessageCreated(
-        actor,
-        withShownName(agent, authored.publicAuthor),
-        message,
-        updated,
-        false,
-        collect
-      )
-      if (claimed) {
-        // Claiming the reply leaves the team unchanged.
-        await emitConversationAssigned(
-          actor,
-          updated,
-          existing.assignedAgentPrincipalId,
-          updated.assignedTeamId ?? null,
-          collect
-        )
-      }
-    })
-    return { message, conversation: updated, claimed }
+    return {
+      message,
+      conversation: updated,
+      previousAgentPrincipalId: existing.assignedAgentPrincipalId,
+      claimed: currentOwner === null && owner !== existing.assignedAgentPrincipalId,
+    }
   })
-  const txResult = await sendTx.catch(async (error: unknown) => {
-    if (!receiptKey || !(error instanceof ReplyAlreadySentError)) throw error
-    return null
-  })
-  if (!txResult) {
-    const sent = await findSentAgentReply(receiptKey!, agent)
-    if (!sent) throw new ConflictError('REPLY_ALREADY_SENT', 'This reply was already sent')
-    return sent
-  }
 
+  const authored = await resolveAuthorAudiences(agent)
   // Inbox sees the account name. The visitor channel keeps the public name,
   // even though both are plain message DTOs (translatedFrom stays off this
   // event — see the message_updated broadcast below).
   const messageDTO = toMessageDTO(txResult.message, authored.supportAuthor)
   // Agent-side DTO so the inbox keeps agent-only fields; publishConversationUpdate
   // strips them from the visitor's copy.
-  // A transfer can change the participants while a reply is being prepared.
-  // Fall back to fresh lookups when the committed row names someone else.
-  const { visitorPrincipalId, assignedAgentPrincipalId } = txResult.conversation
-  const participants =
-    profiles.audiences.has(visitorPrincipalId) &&
-    (!assignedAgentPrincipalId || profiles.audiences.has(assignedAgentPrincipalId))
-      ? profiles
-      : undefined
-  const conversationDTO = await conversationToDTO(txResult.conversation, 'agent', participants)
+  const conversationDTO = await conversationToDTO(txResult.conversation, 'agent')
 
   // A reply that claims an unassigned conversation takes it out of the
   // Unassigned queue, so the update names it as it was: every other scoped
@@ -1170,8 +1047,7 @@ export async function sendAgentMessage(
     conversationDTO,
     claimed
       ? conversationScopeOf({ ...txResult.conversation, assignedAgentPrincipalId: null })
-      : undefined,
-    participants?.audiences
+      : undefined
   )
   publishConversationMessage(
     txResult.conversation.id,
@@ -1220,6 +1096,15 @@ export async function sendAgentMessage(
       attachments,
     })
 
+  // isFirstMessage only matters for a VISITOR message — this is an agent
+  // reply, so false. The event carries the name the customer saw.
+  void emitMessageCreated(
+    actor,
+    withShownName(agent, authored.publicAuthor),
+    txResult.message,
+    txResult.conversation,
+    false
+  )
   // A reply on a conversation paired with a customer ticket is a reply on that
   // ticket, whichever view it was typed in: the replier watches the ticket,
   // the ticket counts as updated, and ticket.replied gives its watchers their
@@ -1236,6 +1121,18 @@ export async function sendAgentMessage(
         )
       )
   }
+  if (txResult.claimed) {
+    void emitConversationAssigned(
+      actor,
+      txResult.conversation,
+      txResult.previousAgentPrincipalId,
+      // The team is never touched by an agent claiming a reply — "previous"
+      // is just the still-current value, so the team side of the event
+      // reports no change.
+      txResult.conversation.assignedTeamId ?? null
+    )
+  }
+
   // A teammate's own reply to their test customer finishes the launch plan's
   // support try-out. Never the AI agent, an API key or a shared card.
   if (actor.principalType === 'user' && !opts?.card) {
@@ -1267,8 +1164,7 @@ export async function addAgentNote(
   actor: Actor,
   contentJson?: TiptapContent | null,
   attachments?: ConversationAttachment[],
-  metadata?: ConversationMessageMetadata,
-  onInserted?: (tx: Transaction) => Promise<void>
+  metadata?: ConversationMessageMetadata
 ): Promise<SendAgentMessageResult> {
   const decision = canActAsAgent(actor)
   if (!decision.allowed) throw new ForbiddenError('FORBIDDEN', decision.reason)
@@ -1288,9 +1184,8 @@ export async function addAgentNote(
   const safeContentJson = contentJson ? sanitizeTiptapContent(contentJson) : null
 
   await loadConversationForWrite(conversationId, actor)
-  // A queued workflow must commit the note, event and next step together.
-  // Resolve the displayed author before opening that transaction.
-  const queued = onInserted && { onInserted, author: await resolveAuthor(agent) }
+  // Insert + touch in one transaction so a note can't persist without its
+  // updatedAt bump.
   const message = await db.transaction(async (tx) => {
     const [inserted] = await tx
       .insert(conversationMessages)
@@ -1310,23 +1205,10 @@ export async function addAgentNote(
     await linkFilesToMessage(tx, attachmentsValidated, inserted!.id)
     // Touch updatedAt only — internal notes don't change the visitor-facing
     // last-message preview/time.
-    const touch = tx
+    await tx
       .update(conversations)
       .set({ updatedAt: inserted.createdAt })
       .where(eq(conversations.id, conversationId))
-    if (queued) {
-      const [current] = await touch.returning()
-      await emitMessageNoteCreated(
-        actor,
-        withShownName(agent, queued.author),
-        inserted,
-        current,
-        tx
-      )
-      await queued.onInserted(tx)
-    } else {
-      await touch
-    }
     return inserted
   })
 
@@ -1334,7 +1216,7 @@ export async function addAgentNote(
   // broadcast below), so its DTO is shaped as an AgentConversationMessageDTO
   // like sendAgentMessage's — a fresh note has no reactions/flags/suggestion/
   // translation yet, so those are known-empty rather than re-read from the DB.
-  const noteAuthor = queued?.author ?? (await resolveAuthor(agent))
+  const noteAuthor = await resolveAuthor(agent)
   const messageDTO: AgentConversationMessageDTO = {
     ...toMessageDTO(message, noteAuthor),
     reactions: [],
@@ -1368,9 +1250,7 @@ export async function addAgentNote(
   // conversation with this payload).
   const noteConversation = await loadConversationOr404(conversationId)
   const conversationDTO = await conversationToDTO(noteConversation, 'agent')
-  if (!queued) {
-    void emitMessageNoteCreated(actor, withShownName(agent, noteAuthor), message, noteConversation)
-  }
+  void emitMessageNoteCreated(actor, withShownName(agent, noteAuthor), message, noteConversation)
   return { conversation: conversationDTO, message: messageDTO }
 }
 
@@ -1379,39 +1259,31 @@ export async function setConversationStatus(
   conversationId: ConversationId,
   status: ConversationStatus,
   actor: Actor,
-  attribution?: SystemNoticeAttribution & ConversationStatusOrigin,
+  attribution?: SystemNoticeAttribution,
   lifecycle?: 'closed' | 'auto_closed',
-  opts?: SystemCascadeOptions & { beforeClose?: (tx: Transaction) => Promise<void> }
+  opts?: SystemCascadeOptions
 ): Promise<Conversation> {
   const decision = canActAsAgent(actor)
   if (!decision.allowed) throw new ForbiddenError('FORBIDDEN', decision.reason)
-  const { previous, updated } = await db.transaction(async (tx) => {
-    const existing = await loadConversationForWrite(conversationId, actor, opts, tx)
-    if (status === 'closed') await opts?.beforeClose?.(tx)
-    const previous = existing.status
-    const now = new Date()
-    const [updated] = await tx
-      .update(conversations)
-      // Stamp resolvedAt on close, clear it on any reopen. Setting status through
-      // this plain control always clears the snooze timer — a timed snooze goes
-      // through snoozeConversation; 'snoozed' here means "until the customer replies".
-      .set({
-        status,
-        snoozedUntil: null,
-        resolvedAt: resolvedAtForStatus(status, now),
-        updatedAt: now,
-        // Reopening (or snoozing) a thread in Spam takes it out of Spam, the
-        // same way Restore does. Closing it again leaves the marker alone.
-        ...(status !== 'closed' && existing.endReason === 'spam' ? SPAM_MARKER_CLEARED : {}),
-      })
-      .where(eq(conversations.id, conversationId))
-      .returning()
-    if (updated.status !== previous) {
-      // A confirmed close must stop waiting workflows even after a restart.
-      await emitConversationStatusChanged(actor, updated, previous, attribution, tx)
-    }
-    return { previous, updated }
-  })
+  const existing = await loadConversationForWrite(conversationId, actor, opts)
+  const previous = existing.status
+  const now = new Date()
+  const [updated] = await db
+    .update(conversations)
+    // Stamp resolvedAt on close, clear it on any reopen. Setting status through
+    // this plain control always clears the snooze timer — a timed snooze goes
+    // through snoozeConversation; 'snoozed' here means "until the customer replies".
+    .set({
+      status,
+      snoozedUntil: null,
+      resolvedAt: resolvedAtForStatus(status, now),
+      updatedAt: now,
+      // Reopening (or snoozing) a thread in Spam takes it out of Spam, the
+      // same way Restore does. Closing it again leaves the marker alone.
+      ...(status !== 'closed' && existing.endReason === 'spam' ? SPAM_MARKER_CLEARED : {}),
+    })
+    .where(eq(conversations.id, conversationId))
+    .returning()
   // Mark the lifecycle change in the transcript for both sides (author-less).
   const closeCopy = channelCloseSystemCopy(updated.channel)
   if (status !== previous) {
@@ -1433,6 +1305,9 @@ export async function setConversationStatus(
   }
   const dto = await conversationToDTO(updated, 'agent')
   await publishConversationUpdate(conversationId, dto)
+  if (updated.status !== previous) {
+    void emitConversationStatusChanged(actor, updated, previous)
+  }
   // AI attribute classification (AI-ATTRIBUTES-PARITY-SPEC.md Phase 1,
   // detectOnClose): the teammate-close moment, only for a REAL teammate
   // (principalType 'user') — never Quackback AI's own end_conversation tool or a
@@ -1631,12 +1506,10 @@ export async function restoreConversationFromSpam(
       status: 'open',
       resolvedAt: null,
       ...SPAM_MARKER_CLEARED,
-      ...(existing.inboundRoutingHeld ? { inboundRoutingHeld: false, waitingSince: now } : {}),
       updatedAt: now,
     })
-    .where(and(eq(conversations.id, conversationId), eq(conversations.endReason, 'spam')))
+    .where(eq(conversations.id, conversationId))
     .returning()
-  if (!updated) throw new ValidationError('VALIDATION_ERROR', 'Conversation is not marked as spam')
   // Team-only marker: the customer already saw the thread end; the restore is
   // an inbox-hygiene event, not a customer-facing lifecycle change.
   await emitSystemMessage(conversationId, 'Conversation restored from spam', undefined, {
@@ -1645,39 +1518,6 @@ export async function restoreConversationFromSpam(
   const dto = await conversationToDTO(updated, 'agent')
   await publishConversationUpdate(conversationId, dto)
   void emitConversationStatusChanged(actor, updated, existing.status)
-  if (
-    existing.inboundRoutingHeld &&
-    updated.inboundAddress &&
-    !updated.assignedTeamId &&
-    !updated.assignedAgentPrincipalId
-  ) {
-    // Only a first release can consume this flag. Do not replay webhooks,
-    // autoresponders or arbitrary actions on previously quarantined content.
-    try {
-      const { dispatchWorkflowTrigger } = await import('../workflows/dispatcher')
-      await dispatchWorkflowTrigger(
-        {
-          triggerType: 'conversation.created',
-          conversationId,
-          actorType: actor.principalType,
-          subjectPrincipalId: updated.visitorPrincipalId,
-          message: null,
-        },
-        { releasedEmail: true }
-      )
-      await routeAfterWorkflows(conversationId, 'email')
-    } catch (err) {
-      log.warn({ err, conversationId }, 'Could not assign released email')
-      return dto
-    }
-    // Routing can move the conversation out of the restoring agent's scope.
-    // In that case return only the restore they just performed.
-    const visible = await assertConversationVisible(conversationId, actor).catch((err) => {
-      if (err instanceof NotFoundError) return null
-      throw err
-    })
-    if (visible) return conversationToDTO(visible, 'agent')
-  }
   return dto
 }
 
@@ -1952,29 +1792,6 @@ export async function publishConversationStarted(
   )
 }
 
-/** A team with manual distribution intentionally has no individual owner.
- * Reload after the workflow run, including on retry, before using the
- * workspace fallback. The update below repeats the check against races. */
-export async function routeAfterWorkflows(
-  id: ConversationId,
-  source: 'email' | 'handoff'
-): Promise<void> {
-  const [conversation] = await db
-    .select()
-    .from(conversations)
-    .where(eq(conversations.id, id))
-    .limit(1)
-  if (
-    !conversation ||
-    (source === 'email' && conversation.channel !== 'email') ||
-    conversation.status !== 'open' ||
-    conversation.assignedTeamId ||
-    conversation.assignedAgentPrincipalId
-  )
-    return
-  await assignRoutedConversation(conversation, { fallback: true })
-}
-
 /** Best-effort auto-assign for any channel's new-conversation path. */
 export async function routeUnassignedConversation(
   conversation: Conversation
@@ -1994,10 +1811,7 @@ export async function routeUnassignedConversation(
  */
 async function assignRoutedConversation(
   conversation: Conversation,
-  {
-    prev = conversationScopeOf(conversation),
-    fallback,
-  }: { prev?: ScopedRow; fallback?: boolean } = {}
+  prev: ScopedRow = conversationScopeOf(conversation)
 ): Promise<PrincipalId | null> {
   // Test threads belong to the teammate trying them out; they never take a
   // colleague's routing slot.
@@ -2014,9 +1828,6 @@ async function assignRoutedConversation(
     .where(
       and(
         eq(conversations.id, conversation.id),
-        fallback || (conversation.channel === 'email' && !conversation.assignedTeamId)
-          ? and(isNull(conversations.assignedTeamId), eq(conversations.status, 'open'))
-          : undefined,
         hasNoCurrentOwnerSql(conversations.assignedAgentPrincipalId)
       )
     )
@@ -2030,80 +1841,64 @@ async function assignRoutedConversation(
   return assignedPrincipalId
 }
 
-/** A retry that sees the same owner is a no-op. The assignment event
- * must therefore be durable before the new owner can be observed. */
-async function recordAssignment(
-  tx: Transaction,
-  actor: Actor,
-  existing: Conversation,
-  updated: Conversation
-) {
-  await writeEventsToOutbox(tx, (collect) =>
-    emitConversationAssigned(
-      actor,
-      updated,
-      existing.assignedAgentPrincipalId,
-      existing.assignedTeamId ?? null,
-      collect
-    )
-  )
-}
-
 /** Agent action: (re)assign a conversation, or pass null to unassign. */
 export async function assignConversation(
   conversationId: ConversationId,
   agentPrincipalId: PrincipalId | null,
   actor: Actor,
   attribution?: SystemNoticeAttribution,
-  opts?: SystemCascadeOptions & { expectedAgentId?: PrincipalId | null; unlessClosed?: boolean }
+  opts?: SystemCascadeOptions
 ): Promise<Conversation> {
   const decision = canActAsAgent(actor)
   if (!decision.allowed) throw new ForbiddenError('FORBIDDEN', decision.reason)
-  const checkAssignee = agentPrincipalId
-    ? await prepareConversationAssignee(agentPrincipalId, actor)
-    : null
-  const { existing, updated, wake } = await db.transaction(async (tx) => {
-    const existing = await loadConversationForWrite(conversationId, actor, opts, tx)
-
-    if (opts?.unlessClosed && existing.status === 'closed') return { existing }
-    if (
-      opts?.expectedAgentId !== undefined &&
-      opts.expectedAgentId !== existing.assignedAgentPrincipalId
-    )
-      return { existing }
-    // Re-selecting the current assignee (or unassigning an unassigned thread) is
-    // a no-op: no system message, no events, no triage-wake.
-    if ((existing.assignedAgentPrincipalId ?? null) === agentPrincipalId) return { existing }
-    if (checkAssignee) await checkAssignee(tx)
-    // A non-assignee (re)assigning a snoozed thread wakes it into the open queue.
-    const wake = shouldWakeSnoozedOnTriage(
-      existing.status,
-      actor.principalId,
-      existing.assignedAgentPrincipalId
-    )
-    const [row] = await tx
-      .update(conversations)
-      .set({
-        assignedAgentPrincipalId: agentPrincipalId,
-        ...(wake ? { status: 'open' as const, snoozedUntil: null } : {}),
-        updatedAt: new Date(),
-      })
-      .where(eq(conversations.id, conversationId))
-      .returning()
-    await recordAssignment(tx, actor, existing, row)
-    return { existing, updated: row, wake }
-  })
-  if (!updated) return existing
+  const existing = await loadConversationForWrite(conversationId, actor, opts)
+  // Re-selecting the current assignee (or unassigning an unassigned thread) is
+  // a no-op: no system message, no events, no triage-wake.
+  if ((existing.assignedAgentPrincipalId ?? null) === agentPrincipalId) return existing
+  // Only a team member can be the assignee (any agent, not just the caller).
+  if (agentPrincipalId) {
+    const [target] = await db
+      .select({ role: principal.role })
+      .from(principal)
+      .where(eq(principal.id, agentPrincipalId))
+      .limit(1)
+    if (!target || !isTeamMember(target.role)) {
+      throw new ValidationError('INVALID_ASSIGNEE', 'Can only assign to a team member')
+    }
+  }
+  // A non-assignee (re)assigning a snoozed thread wakes it into the open queue.
+  const wake = shouldWakeSnoozedOnTriage(
+    existing.status,
+    actor.principalId,
+    existing.assignedAgentPrincipalId
+  )
+  const [updated] = await db
+    .update(conversations)
+    .set({
+      assignedAgentPrincipalId: agentPrincipalId,
+      ...(wake ? { status: 'open' as const, snoozedUntil: null } : {}),
+      updatedAt: new Date(),
+    })
+    .where(eq(conversations.id, conversationId))
+    .returning()
   const dto = await conversationToDTO(updated, 'agent')
   await publishConversationUpdate(conversationId, dto, conversationScopeOf(existing))
   if (agentPrincipalId) {
     await emitAssignmentSystemMessage(conversationId, agentPrincipalId, attribution)
   }
+  if (updated.assignedAgentPrincipalId !== existing.assignedAgentPrincipalId) {
+    // This action never touches the team column — "previous" is the
+    // still-current value, so the team side of the event reports no change.
+    void emitConversationAssigned(
+      actor,
+      updated,
+      existing.assignedAgentPrincipalId,
+      existing.assignedTeamId ?? null
+    )
+  }
   if (wake) void emitConversationStatusChanged(actor, updated, existing.status)
   return updated
 }
-
-class RotationWriteError extends Error {}
 
 /**
  * Agent action: assign a conversation to a team, or pass null to clear the team
@@ -2118,106 +1913,42 @@ export async function assignTeam(
   teamId: TeamId | null,
   actor: Actor,
   attribution?: SystemNoticeAttribution,
-  opts?: SystemCascadeOptions & {
-    onlyIfUnassigned?: boolean
-    onlyIfNoTeam?: boolean
-    teamWatch?: TeamWatch
-    unlessClosed?: boolean
-    expectedTeamId?: TeamId | null
-    expectedAgentId?: PrincipalId | null
-    keepAgent?: boolean
-    onDistributed?: (id: PrincipalId) => void
-  }
+  opts?: SystemCascadeOptions
 ): Promise<Conversation> {
   const decision = canActAsAgent(actor)
   if (!decision.allowed) throw new ForbiddenError('FORBIDDEN', decision.reason)
-  async function skip(tx: Transaction, current: Conversation) {
-    if (opts?.teamWatch?.afterWait) {
-      const reason = await teamSkipReason(tx, current, opts.teamWatch, !!opts.onlyIfNoTeam)
-      if (reason) {
-        opts.teamWatch.onSkip(reason)
-        return true
-      }
-    } else if (opts?.onlyIfNoTeam && current.assignedTeamId) return true
-    if ((current.assignedTeamId ?? null) === teamId) return true
-    if (opts?.unlessClosed && current.status === 'closed') return true
-    if (
-      opts?.onlyIfUnassigned &&
-      (current.status !== 'open' || current.assignedTeamId || current.assignedAgentPrincipalId)
-    )
-      return true
-    return opts?.expectedTeamId !== undefined && opts.expectedTeamId !== current.assignedTeamId
-  }
+  const existing = await loadConversationForWrite(conversationId, actor, opts)
+  // Re-selecting the current team (or clearing an already-clear one) is a
+  // no-op — it does not re-distribute to a member or repeat the system message.
+  if ((existing.assignedTeamId ?? null) === teamId) return existing
 
-  // Picking a member can involve presence and other connections. Check
-  // access first, then release the lock while preparing a tentative pick.
+  // Validate the target (throws NotFound if missing/deleted) and pick a member
+  // when the team routes automatically.
   let team: Team | null = null
   let distributedAgentId: PrincipalId | null = null
   if (teamId) {
-    const { existing, skipped } = await db.transaction(async (tx) => {
-      const current = await loadConversationForWrite(conversationId, actor, opts, tx)
-      return { existing: current, skipped: await skip(tx, current) }
-    })
-    if (skipped) return existing
     team = await getTeam(teamId)
-    if (
-      !opts?.keepAgent &&
-      (opts?.expectedAgentId === undefined ||
-        existing.assignedAgentPrincipalId === opts.expectedAgentId)
-    ) {
-      const { distributeToTeamMember } = await import('./routing')
-      distributedAgentId = await distributeToTeamMember(team)
-    }
+    const { distributeToTeamMember } = await import('./routing')
+    distributedAgentId = await distributeToTeamMember(team)
   }
 
-  const commit = (pick: PrincipalId | null) =>
-    db.transaction(async (tx) => {
-      const existing = await loadConversationForWrite(conversationId, actor, opts, tx)
-      if (
-        (await skip(tx, existing)) ||
-        (pick &&
-          opts?.expectedAgentId !== undefined &&
-          opts.expectedAgentId !== existing.assignedAgentPrincipalId)
-      )
-        return { existing }
-
-      const wake = shouldWakeSnoozedOnTriage(
-        existing.status,
-        actor.principalId,
-        existing.assignedAgentPrincipalId
-      )
-      const [row] = await tx
-        .update(conversations)
-        .set({
-          assignedTeamId: teamId,
-          // Distribution sets an assignee; a null pick leaves the agent untouched
-          // (assigning a team never clears the existing agent).
-          ...(pick ? { assignedAgentPrincipalId: pick } : {}),
-          ...(wake ? { status: 'open' as const, snoozedUntil: null } : {}),
-          updatedAt: new Date(),
-        })
-        .where(eq(conversations.id, conversationId))
-        .returning()
-      if (pick && team?.assignmentMethod === 'round_robin') {
-        try {
-          await setRoundRobinCursor(team.id, pick, tx)
-        } catch (cause) {
-          throw new RotationWriteError('Round-robin cursor write failed', { cause })
-        }
-      }
-      await recordAssignment(tx, actor, existing, row)
-      await recordTeamChange(tx, row, opts?.teamWatch?.runId)
-      return { existing, updated: row, wake }
+  const wake = shouldWakeSnoozedOnTriage(
+    existing.status,
+    actor.principalId,
+    existing.assignedAgentPrincipalId
+  )
+  const [updated] = await db
+    .update(conversations)
+    .set({
+      assignedTeamId: teamId,
+      // Distribution sets an assignee; a null pick leaves the agent untouched
+      // (assigning a team never clears the existing agent).
+      ...(distributedAgentId ? { assignedAgentPrincipalId: distributedAgentId } : {}),
+      ...(wake ? { status: 'open' as const, snoozedUntil: null } : {}),
+      updatedAt: new Date(),
     })
-  // Preserve the team-only fallback. Only a cursor failure can take
-  // this path, after the attempted assignment has rolled back.
-  const { existing, updated, wake } = await commit(distributedAgentId).catch((err: unknown) => {
-    if (!(err instanceof RotationWriteError)) throw err
-    log.warn({ err: err.cause, team_id: teamId }, 'team distribution failed')
-    distributedAgentId = null
-    return commit(null)
-  })
-  if (!updated) return existing
+    .where(eq(conversations.id, conversationId))
+    .returning()
 
   const dto = await conversationToDTO(updated, 'agent')
   await publishConversationUpdate(conversationId, dto, conversationScopeOf(existing))
@@ -2225,11 +1956,24 @@ export async function assignTeam(
   if (team) {
     await emitTeamAssignmentSystemMessage(conversationId, team.name)
   }
-  if (distributedAgentId) opts?.onDistributed?.(distributedAgentId)
   if (distributedAgentId && distributedAgentId !== existing.assignedAgentPrincipalId) {
     await emitAssignmentSystemMessage(conversationId, distributedAgentId, attribution)
   }
 
+  if (
+    updated.assignedTeamId !== existing.assignedTeamId ||
+    updated.assignedAgentPrincipalId !== existing.assignedAgentPrincipalId
+  ) {
+    // The team's members (in-app bell, excluding the actor) now ride this
+    // same event — see getConversationAssignedTargets in events/targets.ts,
+    // which replaced the direct notifyTeamAssigned call.
+    void emitConversationAssigned(
+      actor,
+      updated,
+      existing.assignedAgentPrincipalId,
+      existing.assignedTeamId ?? null
+    )
+  }
   if (wake) void emitConversationStatusChanged(actor, updated, existing.status)
   return updated
 }
@@ -2314,7 +2058,7 @@ export async function requeueUnansweredOnAgentOffline(
         assignedAgentPrincipalId: agentPrincipalId,
       })
       // assignRoutedConversation broadcasts the assigned DTO itself on success.
-      if (await assignRoutedConversation(conversation, { prev })) continue
+      if (await assignRoutedConversation(conversation, prev)) continue
       // Not re-routed: broadcast the CURRENT row (re-read), so a reassignment
       // that landed during the await isn't clobbered by a stale "unassigned" DTO.
       const [current] = await db
@@ -2874,8 +2618,6 @@ export async function isPairedWithCustomerTicket(conversationId: ConversationId)
 
 interface AppendAssistantReplyOpts {
   waiting: boolean
-  /** A queued workflow advances past the reply in this same transaction. */
-  onInserted?: (tx: Transaction, messageId: ConversationMessageId) => Promise<void>
   onlyIf?: (tx: Transaction) => Promise<boolean>
   citations?: ConversationMessageCitation[]
   contentJson?: TiptapContent | null
@@ -2883,8 +2625,6 @@ interface AppendAssistantReplyOpts {
   /** The assistant closed this conversation earlier in the same turn
    *  (end_conversation): its closing words leave it closed. */
   closedThisTurn?: boolean
-  /** Immediate text on a rating branch leaves status to an explicit Reopen. */
-  ratingReply?: boolean
   /** The AI agent's own answer in a turn, not a workflow's message: one to a
    *  test customer finishes the launch plan's AI step. */
   answer?: boolean
@@ -2932,7 +2672,6 @@ export async function appendAssistantReply(
   author: ConversationAuthorInput,
   opts: AppendAssistantReplyOpts
 ): Promise<ConversationMessageDTO | null> {
-  const isWorkflowBlock = Boolean(opts.metadata?.block)
   const txResult = await db.transaction(async (tx) => {
     const select = tx.select().from(conversations).where(eq(conversations.id, conversationId))
     const [existing] = opts.onlyIf ? await select.for('update') : await select.limit(1)
@@ -2952,7 +2691,8 @@ export async function appendAssistantReply(
       .returning()
     // A rating ask (a csat block) follows the close it rates, and the AI
     // agent's last words follow the close it made itself: both leave a closed
-    // conversation closed, keeping when it was resolved.
+    // conversation closed, keeping when it was resolved. Every other reply
+    // reopens as the channel says.
     const keepsStatus = opts.metadata?.block?.kind === 'csat' || opts.closedThisTurn === true
     const nextStatus = keepsStatus
       ? existing.status
@@ -2965,35 +2705,15 @@ export async function appendAssistantReply(
       .set({
         lastMessageAt: message.createdAt,
         lastMessagePreview: preview(content, []),
+        status: nextStatus,
         waitingSince: opts.waiting ? message.createdAt : null,
-        // Never write an earlier snapshot back over a concurrent change.
-        ...(opts.ratingReply
-          ? {}
-          : {
-              status: nextStatus,
-              resolvedAt: keepsStatus
-                ? existing.resolvedAt
-                : resolvedAtForStatus(nextStatus, message.createdAt),
-            }),
+        resolvedAt: keepsStatus
+          ? existing.resolvedAt
+          : resolvedAtForStatus(nextStatus, message.createdAt),
         updatedAt: message.createdAt,
       })
       .where(eq(conversations.id, conversationId))
       .returning()
-    // A recovered workflow skips committed blocks. Its message event must
-    // survive the same commit as the reply and any progress or input wait.
-    if (isWorkflowBlock) {
-      await writeEventsToOutbox(tx, (collect) =>
-        emitMessageCreated(
-          assistantActor(author.principalId),
-          author,
-          message,
-          updated,
-          false,
-          collect
-        )
-      )
-    }
-    await opts.onInserted?.(tx, message.id)
     return { conversation: updated, message }
   })
   if (!txResult) return null
@@ -3008,24 +2728,15 @@ export async function appendAssistantReply(
 
   const authored = await resolveAuthorAudiences(author)
   const messageDTO = toMessageDTO(txResult.message, authored.supportAuthor, author.principalId)
-  let conversationUpdated = false
-  try {
-    const conversationDTO = await conversationToDTO(txResult.conversation, 'agent')
-    await publishConversationUpdate(conversationDTO.id, conversationDTO)
-    conversationUpdated = true
-  } catch (err) {
-    if (!isWorkflowBlock) throw err
-    // The reply is already committed and recovery will skip it. Deliver
-    // the message on its own so Messenger sees it and the inbox refetches.
-    log.warn({ err, conversationId }, 'conversation update failed for a saved workflow reply')
-  }
+  const conversationDTO = await conversationToDTO(txResult.conversation, 'agent')
+  await publishConversationUpdate(conversationDTO.id, conversationDTO)
   publishConversationMessage(
     txResult.conversation.id,
     {
       visitor: toMessageDTO(txResult.message, authored.customerAuthor, author.principalId),
       agent: messageDTO,
     },
-    { conversationUpdated },
+    { conversationUpdated: true },
     conversationScopeOf(txResult.conversation)
   )
   // A translated workflow message carries the original it was translated
@@ -3043,15 +2754,15 @@ export async function appendAssistantReply(
       conversationScopeOf(txResult.conversation)
     )
   }
-  if (!isWorkflowBlock) {
-    void emitMessageCreated(
-      assistantActor(author.principalId),
-      author,
-      txResult.message,
-      txResult.conversation,
-      false
-    )
-  }
+  // isFirstMessage only matters for a VISITOR message — this is Quackback AI's own
+  // reply, so false.
+  void emitMessageCreated(
+    assistantActor(author.principalId),
+    author,
+    txResult.message,
+    txResult.conversation,
+    false
+  )
   return messageDTO
 }
 
@@ -3171,12 +2882,12 @@ export async function executeAssistantHandoff(
   await emitSystemMessage(conversationId, 'Connecting you to the team', {
     kind: 'assistant_handoff',
   })
-  // Give handoff rules first choice. Their worker runs normal routing
-  // afterwards if the conversation still needs a destination.
+  // A live assistant.handed_off workflow owns assignment. The deterministic
+  // router stands down so the thread does not get two assignment notices.
   const { hasLiveWorkflowForTrigger } =
     await import('@/lib/server/domains/workflows/workflow.service')
-  const deferRouting = await hasLiveWorkflowForTrigger('assistant.handed_off')
-  const assigned = deferRouting ? null : await assignRoutedConversation(updated)
+  const routingWorkflowOwnsHandoff = await hasLiveWorkflowForTrigger('assistant.handed_off')
+  const assigned = routingWorkflowOwnsHandoff ? null : await assignRoutedConversation(updated)
   // assignRoutedConversation broadcasts the assigned DTO itself on success; when
   // routing declines (or a workflow owns the handoff), still surface the update.
   if (!assigned) {
@@ -3196,19 +2907,12 @@ export async function executeAssistantHandoff(
   // Let workflows/webhooks react to the hand-off — Quackback AI (the assistant service
   // principal) performed it, so the actor mirrors other service-authored events.
   // The caller already holds Quackback AI's identity; no principal lookup needed here.
-  try {
-    await dispatchAssistantHandedOff(
-      buildEventActor({
-        principalId: author.principalId,
-        displayName: author.displayName ?? undefined,
-      }),
-      conversationId,
-      reason,
-      deferRouting
-    )
-  } catch (err) {
-    // If we couldn't persist the handoff, there may never be a worker to route it.
-    log.warn({ err, conversationId }, 'Could not queue handoff. Checking for a destination')
-    if (deferRouting) await routeAfterWorkflows(conversationId, 'handoff')
-  }
+  void dispatchAssistantHandedOff(
+    buildEventActor({
+      principalId: author.principalId,
+      displayName: author.displayName ?? undefined,
+    }),
+    conversationId,
+    reason
+  )
 }

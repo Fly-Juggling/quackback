@@ -70,23 +70,19 @@ export const Route = createFileRoute('/api/v1/webhooks/$webhookId')({
 
           const { assertCanUpdateWebhookEvents } =
             await import('@/lib/server/domains/webhooks/webhook-event-access')
-          const checked = await assertCanUpdateWebhookEvents(
+          await assertCanUpdateWebhookEvents(
             webhookId,
             { url: parsed.data.url, events: parsed.data.events },
             { scopes: auth.apiKey.scopes, permissions: auth.permissions }
           )
 
           const { updateWebhook } = await import('@/lib/server/domains/webhooks/webhook.service')
-          const webhook = await updateWebhook(
-            webhookId,
-            {
-              url: parsed.data.url,
-              events: parsed.data.events,
-              boardIds,
-              status: parsed.data.status,
-            },
-            checked
-          )
+          const webhook = await updateWebhook(webhookId, {
+            url: parsed.data.url,
+            events: parsed.data.events,
+            boardIds,
+            status: parsed.data.status,
+          })
 
           return successResponse(toWebhookResponse(webhook))
         } catch (error) {

@@ -233,12 +233,7 @@ export async function changeSettingsArea(
         area: entry.id,
         revision,
         changes:
-          proposal?.changes.map(({ path, before, after, effects }) => ({
-            path,
-            before,
-            after,
-            ...(effects ? { effects } : {}),
-          })) ?? [],
+          proposal?.changes.map(({ path, before, after }) => ({ path, before, after })) ?? [],
       },
     }
   }

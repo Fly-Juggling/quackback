@@ -13,7 +13,7 @@ import {
   setEmailSenderFn,
   type EmailSenderChoiceDTO,
 } from '@/lib/server/functions/channel-accounts'
-import { emailChannelKeys } from '@/lib/client/queries/email-channel-keys'
+import { emailChannelKeys } from '@/lib/client/queries/channel-accounts'
 
 function useConfigMutation<A, R = unknown>(fn: (a: A) => Promise<R>) {
   const queryClient = useQueryClient()
@@ -24,8 +24,8 @@ function useConfigMutation<A, R = unknown>(fn: (a: A) => Promise<R>) {
 }
 
 export const useCreateInboundRoute = () =>
-  useConfigMutation((data: { forwardingTarget: string; previous: string | null }) =>
-    createInboundRouteFn({ data })
+  useConfigMutation((forwardingTarget: string) =>
+    createInboundRouteFn({ data: { forwardingTarget } })
   )
 
 export const useCreateSendingAddress = () =>
@@ -67,5 +67,4 @@ export const useUpdateInboundTrust = () =>
     updateInboundTrustFn({ data: { inboundTrust } })
   )
 
-export const useClearInboundForwarding = () =>
-  useConfigMutation((address: string) => clearInboundForwardingFn({ data: { address } }))
+export const useClearInboundForwarding = () => useConfigMutation(() => clearInboundForwardingFn())

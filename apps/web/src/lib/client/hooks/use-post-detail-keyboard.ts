@@ -1,5 +1,4 @@
-import { useContext, useEffect } from 'react'
-import { FileViewerActive } from '@/lib/client/files/viewer-session'
+import { useEffect } from 'react'
 
 interface UsePostDetailKeyboardOptions {
   /** Enable/disable keyboard handling */
@@ -32,11 +31,8 @@ export function usePostDetailKeyboard({
   onClose,
   onEdit,
 }: UsePostDetailKeyboardOptions): void {
-  // A shortcut must never navigate the underlying post and clear its
-  // unsaved attachment, even when the preview is loading or failed.
-  const previewActive = useContext(FileViewerActive)
   useEffect(() => {
-    if (!enabled || previewActive) return
+    if (!enabled) return
 
     function handleKeyDown(e: KeyboardEvent) {
       // Ignore if in input/textarea or contenteditable (TipTap editor)
@@ -77,5 +73,5 @@ export function usePostDetailKeyboard({
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [enabled, previewActive, onNextPost, onPrevPost, onClose, onEdit])
+  }, [enabled, onNextPost, onPrevPost, onClose, onEdit])
 }

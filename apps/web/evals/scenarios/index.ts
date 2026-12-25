@@ -2,8 +2,7 @@
  * The seed golden set (QUINN-TWO-AGENT-SPEC §7.3, scenarios 1–25) plus the
  * grounding-source set (§7.6): closed-ticket summaries + changelog entries
  * (26–29) enabled via per-agent config v3 knowledge maps, and the real-time
- * get_status tool (30, Phase 3). The scope set (45–48) covers requests
- * unrelated to the workspace.
+ * get_status tool (30, Phase 3).
  */
 import { slackScenarios } from './slack'
 import type { Scenario } from '../types'
@@ -16,7 +15,6 @@ import { languageScenarios } from './language'
 import { knowledgeScenarios } from './knowledge'
 import { connectorScenarios } from './connectors'
 import { skillScenarios } from './skills'
-import { scopeScenarios } from './scope'
 
 export const scenarios: Scenario[] = [
   ...slackScenarios,
@@ -29,5 +27,4 @@ export const scenarios: Scenario[] = [
   ...knowledgeScenarios,
   ...connectorScenarios,
   ...skillScenarios,
-  ...scopeScenarios,
 ]

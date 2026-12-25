@@ -77,8 +77,7 @@ export async function subscribe(
 }
 
 export async function unsubscribe(api: APIRequestContext, hook: Hook | undefined): Promise<void> {
-  // If cleanup loses the response, deleting the same test hook again is safe.
-  if (hook) await api.delete(`/api/v1/webhooks/${hook.id}`, { maxRetries: 1 })
+  if (hook) await api.delete(`/api/v1/webhooks/${hook.id}`)
 }
 
 /** Deliveries of `type` on `channel` whose body names `entityId`. */
@@ -150,10 +149,7 @@ export function hookOp<T = Record<string, unknown>>(args: Record<string, unknown
       {
         encoding: 'utf-8',
         cwd: resolve(here, '../..'),
-        // The child exits naturally once its work is done. Retire idle
-        // connections promptly, without cutting off an active query.
-        env: { ...process.env, LOG_LEVEL: 'error', DB_IDLE_TIMEOUT: '1' },
-        timeout: 30_000,
+        env: { ...process.env, LOG_LEVEL: 'error' },
       }
     )
     const line = out.split('\n').find((l) => l.startsWith('__RESULT__'))
@@ -167,12 +163,13 @@ export function hookOp<T = Record<string, unknown>>(args: Record<string, unknown
   }
 }
 
-/** Create a workflow and publish it unless the caller needs a draft. */
+/** Create a workflow (live when asked); waits out a cold "any live?" cache. */
 export async function createWorkflow(
   input: Record<string, unknown>,
   live = true
 ): Promise<{ id: string; cleanup: () => void }> {
-  const out = hookOp<{ id: string }>({ op: 'workflow-create', input, live })
+  const out = hookOp<{ id: string; coldCache: boolean }>({ op: 'workflow-create', input, live })
+  if (out.coldCache) await new Promise((r) => setTimeout(r, 31_000))
   return { id: out.id, cleanup: () => hookOp({ op: 'workflow-delete', id: out.id }) }
 }
 

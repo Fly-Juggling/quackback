@@ -39,7 +39,6 @@ vi.mock('@/lib/server/domains/conversation/conversation.notify', () => ({
 }))
 vi.mock('@/lib/server/domains/conversation/conversation.webhooks', () => ({
   emitConversationCreated: vi.fn(),
-  recordVisitorEvents: vi.fn(),
   emitMessageCreated: vi.fn(),
   emitMessageNoteCreated: vi.fn(),
   emitMessageDeleted: vi.fn(),

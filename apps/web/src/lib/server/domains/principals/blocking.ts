@@ -23,9 +23,9 @@
  * The block travels with the person across an anonymous-to-identified merge via
  * the fill-if-empty steps in principal-repoint.ts, so signing in never sheds it.
  */
-import { db, principal, eq, sql, and, ne, isNull, type Principal } from '@/lib/server/db'
+import { db, principal, eq, sql, type Principal } from '@/lib/server/db'
 import type { PrincipalId } from '@quackback/ids'
-import { ConflictError, ForbiddenError, NotFoundError } from '@/lib/shared/errors'
+import { ForbiddenError, NotFoundError } from '@/lib/shared/errors'
 import { PERSON_BLOCKED_CODE, PERSON_BLOCKED_MESSAGE } from '@/lib/shared/person-blocked'
 import { isTeamMember } from '@/lib/shared/roles'
 import { logger } from '@/lib/server/logger'
@@ -123,37 +123,18 @@ export async function block(
   if (!target) throw new NotFoundError('PRINCIPAL_NOT_FOUND', 'Person not found.')
   assertBlockable(target)
   if (target.blockedAt) return
-  const [changed] = await db
+  await db
     .update(principal)
     .set({ blockedAt: sql`now()`, blockedByPrincipalId: actorPrincipalId })
-    .where(
-      and(
-        eq(principal.id, principalId),
-        eq(principal.role, 'user'),
-        ne(principal.type, 'service'),
-        isNull(principal.blockedAt)
-      )
-    )
-    .returning({ id: principal.id })
-  if (!changed) {
-    const current = await db.query.principal.findFirst({ where: eq(principal.id, principalId) })
-    if (!current) throw new NotFoundError('PRINCIPAL_NOT_FOUND', 'Person not found.')
-    assertBlockable(current)
-    if (current.blockedAt) return
-    throw new ConflictError('PERSON_CHANGED', 'The person changed. Reload and try again.')
-  }
+    .where(eq(principal.id, principalId))
   log.info({ principal_id: principalId, blocked_by: actorPrincipalId }, 'person blocked')
 }
 
 /** Unblock a person: clear the block flag and the acting-teammate reference. */
 export async function unblock(principalId: PrincipalId): Promise<void> {
-  // A legacy promotion could leave a blocked person on the team. Always
-  // allow clearing an old block, even if the person is no longer blockable.
-  const [cleared] = await db
+  await db
     .update(principal)
     .set({ blockedAt: null, blockedByPrincipalId: null })
     .where(eq(principal.id, principalId))
-    .returning({ id: principal.id })
-  if (!cleared) throw new NotFoundError('PRINCIPAL_NOT_FOUND', 'Person not found.')
   log.info({ principal_id: principalId }, 'person unblocked')
 }

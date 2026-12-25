@@ -16,8 +16,7 @@ import type { ApiAuthContext } from '@/lib/server/domains/api/auth'
 import type { SegmentId } from '@quackback/ids'
 
 export function serviceActorFromApiAuth(
-  auth: Pick<ApiAuthContext, 'principalId' | 'role' | 'permissions' | 'scopePrincipalId'> &
-    Partial<Pick<ApiAuthContext, 'apiKey'>>
+  auth: Pick<ApiAuthContext, 'principalId' | 'role' | 'permissions' | 'scopePrincipalId'>
 ): Actor {
   return {
     principalId: auth.principalId,
@@ -25,7 +24,6 @@ export function serviceActorFromApiAuth(
     principalType: 'service' as const,
     segmentIds: new Set<SegmentId>(),
     permissions: auth.permissions,
-    apiKeyScopes: auth.apiKey?.scopes ?? null,
     ...(auth.scopePrincipalId ? { scopePrincipalId: auth.scopePrincipalId } : {}),
   }
 }

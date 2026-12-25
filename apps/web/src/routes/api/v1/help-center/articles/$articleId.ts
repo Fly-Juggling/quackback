@@ -1,5 +1,3 @@
-import { PositionSchema } from '@/lib/shared/schemas/taxonomy'
-import { activeSegments } from '@/lib/server/domains/api/content-targets'
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
 import { withApiKeyAuth } from '@/lib/server/domains/api/auth'
@@ -26,7 +24,8 @@ import {
   unpublishArticle,
   deleteArticle,
 } from '@/lib/server/domains/help-center/help-center.service'
-import { formatArticle } from './-format'
+import { contentJsonToMarkdown } from '@/lib/server/markdown-tiptap'
+import type { TiptapContent } from '@/lib/server/db'
 import type { KbArticleId, KbCategoryId, PrincipalId } from '@quackback/ids'
 import { readJsonBody } from '@/lib/server/domains/api/request'
 import {
@@ -43,10 +42,45 @@ const updateArticleBody = z.object({
   slug: z.string().max(200).optional(),
   description: z.string().max(300).optional(),
   publishedAt: apiDateTime().nullable().optional(),
-  position: PositionSchema.optional(),
-  segmentIds: z.array(z.string()).max(50).optional(),
   authorId: z.string().optional(),
 })
+
+function formatArticle(article: {
+  id: string
+  locale: string
+  slug: string
+  title: string
+  description: string | null
+  content: string
+  contentJson: TiptapContent | null
+  publishedAt: Date | null
+  viewCount: number
+  helpfulCount: number
+  notHelpfulCount: number
+  createdAt: Date
+  updatedAt: Date
+  category: { id: string; slug: string; name: string }
+  author: { id: string; name: string; avatarUrl: string | null } | null
+}) {
+  return {
+    id: article.id,
+    locale: article.locale,
+    slug: article.slug,
+    title: article.title,
+    description: article.description,
+    // Render markdown from the canonical contentJson so images survive; falls
+    // back to the stored column for legacy rows.
+    content: contentJsonToMarkdown(article.contentJson, article.content),
+    publishedAt: article.publishedAt?.toISOString() || null,
+    viewCount: article.viewCount,
+    helpfulCount: article.helpfulCount,
+    notHelpfulCount: article.notHelpfulCount,
+    createdAt: article.createdAt.toISOString(),
+    updatedAt: article.updatedAt.toISOString(),
+    category: article.category,
+    author: article.author,
+  }
+}
 
 export const Route = createFileRoute('/api/v1/help-center/articles/$articleId')({
   server: {
@@ -75,7 +109,7 @@ export const Route = createFileRoute('/api/v1/help-center/articles/$articleId')(
               : null,
           ])
           return successResponse({
-            ...formatArticle(article, access.manages),
+            ...formatArticle(article),
             ...(text ?? {}),
             translations,
           })
@@ -110,7 +144,6 @@ export const Route = createFileRoute('/api/v1/help-center/articles/$articleId')(
           const { publishedAt: _, authorId: __, ...fields } = parsed.data
           const updateData = {
             ...fields,
-            ...(fields.segmentIds ? { segmentIds: await activeSegments(fields.segmentIds) } : {}),
             categoryId: parseOptionalTypeId<KbCategoryId>(
               fields.categoryId,
               'kb_category',
@@ -144,7 +177,7 @@ export const Route = createFileRoute('/api/v1/help-center/articles/$articleId')(
             }
           }
 
-          if (currentArticle) return successResponse(formatArticle(currentArticle, true))
+          if (currentArticle) return successResponse(formatArticle(currentArticle))
           const article = await getArticleById(articleId)
           return successResponse(formatArticle(article))
         } catch (error) {

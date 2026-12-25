@@ -9,9 +9,6 @@ import { Input } from '@/components/ui/input'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { CopyButton } from '@/components/shared/copy-button'
 import { useCanChangePlan } from '@/lib/client/hooks/use-permission'
-import { usePermissions, useUserRole } from '@/lib/client/hooks/use-root-context'
-import { canGrantPreset } from '@/lib/shared/team-presets'
-import { isAdmin } from '@/lib/shared/roles'
 import { adminQueries } from '@/lib/client/queries/admin'
 import { settingsQueries } from '@/lib/client/queries/settings'
 import { addTeamMembersFn } from '@/lib/server/functions/team-people'
@@ -80,11 +77,7 @@ function InviteTeamBody({ onDone }: { onDone: () => void }) {
   const reasonId = useId()
   const [draft, setDraft] = useState('')
   const [emails, setEmails] = useState<string[]>([])
-  const held = usePermissions()
-  const admin = isAdmin(useUserRole())
-  const canGrant = (value: InviteRole) => canGrantPreset(value, held, admin)
   const [role, setRole] = useState<InviteRole>('member')
-  const roleAllowed = canGrant(role)
   const [results, setResults] = useState<InviteResult[]>([])
   const team = useQuery(settingsQueries.teamMembersAndInvitations())
   const seats = team.data?.seatUsage
@@ -250,16 +243,16 @@ function InviteTeamBody({ onDone }: { onDone: () => void }) {
             <FormattedMessage id="onboarding.live.invite.role" defaultMessage="Role" />
           </legend>
           <RadioGroup
-            value={roleAllowed ? role : ''}
+            value={role}
             onValueChange={(value) => setRole(value as InviteRole)}
             className="gap-2"
           >
             {(['member', 'admin'] as const).map((value) => (
               <label
                 key={value}
-                className="flex cursor-pointer items-start gap-3 rounded-lg border p-3 has-[[data-disabled]]:cursor-not-allowed has-[[data-disabled]]:opacity-60"
+                className="flex cursor-pointer items-start gap-3 rounded-lg border p-3"
               >
-                <RadioGroupItem value={value} disabled={!canGrant(value)} className="mt-0.5" />
+                <RadioGroupItem value={value} className="mt-0.5" />
                 <span className="space-y-0.5">
                   <span className="block text-sm font-medium">
                     {value === 'member' ? (
@@ -391,9 +384,8 @@ function InviteTeamBody({ onDone }: { onDone: () => void }) {
           </Button>
         )}
         <Button
-          disabled={!roleAllowed || valid.length === 0 || overSeats || invite.isPending}
+          disabled={valid.length === 0 || overSeats || invite.isPending}
           onClick={() => {
-            if (!roleAllowed) return
             addFrom(draft)
             invite.mutate(valid)
           }}

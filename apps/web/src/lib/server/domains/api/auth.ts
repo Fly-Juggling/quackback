@@ -23,7 +23,6 @@ import type { PrincipalId } from '@quackback/ids'
 import { isAdmin, type Role } from '@/lib/shared/roles'
 import {
   hasApiScope,
-  isPersonalScope,
   scopeForPermission,
   type ApiKeyScope,
 } from '@/lib/server/domains/api-keys/api-key-scopes'
@@ -46,9 +45,9 @@ export interface ApiAuthContext {
   /** The key's role, capped at its creator's current role */
   role: MemberRole
   /**
-   * The key's permission set: the grants it was issued with intersected with
-   * its creator's current permissions (custom roles included). Gates read
-   * this, never a preset expanded from `role`, which could be wider.
+   * The key's permission set: its role preset intersected with its creator's
+   * current permissions (custom roles included). Gates read this, never a
+   * preset expanded from `role`, which could be wider.
    */
   permissions: ReadonlySet<PermissionKey>
   /**
@@ -125,8 +124,8 @@ export async function requireApiKey(request: Request): Promise<ApiAuthContext | 
  * Require API key authentication, optionally gated on a permission.
  * Includes rate limiting to prevent brute-force attacks.
  *
- * A key's authority is the grants it was issued with intersected with its
- * creator's current permissions (see `resolveApiKeyAuthority`). Bare `withApiKeyAuth(request)`
+ * A key's authority is its role preset intersected with its creator's current
+ * permissions (see `resolveApiKeyAuthority`). Bare `withApiKeyAuth(request)`
  * requires only a valid key whose creator is still on the team.
  *
  * @example
@@ -180,7 +179,7 @@ export async function withApiKeyAuth(
     importMode,
   })
 
-  // A key's authority is its resolved permission set (grants at issue intersected
+  // A key's authority is its resolved permission set (role preset intersected
   // with the creator's current permissions) INTERSECTED with the key's stored
   // scopes: the personal-access-token model. Keys with a NULL scopes column
   // predate scope selection and keep full owner authority. No options means a
@@ -194,12 +193,6 @@ export async function withApiKeyAuth(
     assertKeyScopeFor(auth, options.permission)
   }
 
-  // An importer needs to know that this write will not run as an ordinary
-  // request if the key loses admin access between rows. Existing clients
-  // that only send the optional mode hint keep the original behaviour.
-  if (request.headers.get('x-require-import-mode') === 'true' && !importMode) {
-    throw new ForbiddenError('FORBIDDEN', 'This request requires an admin key in import mode')
-  }
   if (importMode) {
     auth.importMode = true
   }
@@ -211,7 +204,7 @@ export async function withApiKeyAuth(
  * The audit actor for a key: its service principal, or for a legacy key backed
  * by a person, that person.
  */
-export function apiKeyAuditActor(auth: ApiAuthContext): AuditActor {
+function apiKeyAuditActor(auth: ApiAuthContext): AuditActor {
   const human = auth.principal?.type === 'service' ? null : (auth.principal?.user ?? null)
   return {
     userId: human?.id ?? null,
@@ -251,19 +244,19 @@ export function assertApiPermissions(
  * read that answers everyone but shows more to keys that hold the permission.
  */
 export function apiKeyHolds(auth: ApiAuthContext, permission: PermissionKey): boolean {
-  return auth.permissions.has(permission) && apiScopeHeld(auth, scopeForPermission(permission))
+  return (
+    auth.permissions.has(permission) &&
+    hasApiScope(auth.apiKey.scopes, scopeForPermission(permission))
+  )
 }
 
-/** Only a personal key acting for its creator may use an opt-in personal scope. */
-export function apiScopeHeld(auth: ApiAuthContext, scope: ApiKeyScope) {
-  if (isPersonalScope(scope) && (auth.apiKey.kind !== 'personal' || !auth.scopePrincipalId))
-    return false
-  return hasApiScope(auth.apiKey.scopes, scope)
-}
-
-/** Assert a scope where individual rows authorize access separately. */
+/**
+ * Assert a key holds a scope, for a read whose rows are authorized one by one
+ * rather than by a single permission. Legacy keys (NULL scopes) hold every
+ * scope.
+ */
 export function assertApiScope(auth: ApiAuthContext, scope: ApiKeyScope): void {
-  if (!apiScopeHeld(auth, scope)) {
+  if (!hasApiScope(auth.apiKey.scopes, scope)) {
     throw new ForbiddenError('FORBIDDEN', `This API key is missing the '${scope}' scope`)
   }
 }
@@ -297,11 +290,6 @@ export function assertApiReadAccess(
  * holds `post.create` with only a read scope uploads nothing.
  */
 export function assertApiWriteAccess(auth: ApiAuthContext, anyOf: readonly PermissionKey[]): void {
-  // When every option uses the same scope, name that missing grant
-  // consistently with the single-permission gate.
-  const scope = anyOf.length ? scopeForPermission(anyOf[0]) : undefined
-  if (scope && anyOf.every((permission) => scopeForPermission(permission) === scope))
-    assertApiScope(auth, scope)
   if (!anyOf.some((permission) => apiKeyHolds(auth, permission))) {
     throw new ForbiddenError(
       'FORBIDDEN',
@@ -313,11 +301,12 @@ export function assertApiWriteAccess(auth: ApiAuthContext, anyOf: readonly Permi
 /**
  * Enforce the key-scope half of the authority intersection: a scoped key must
  * hold the scope its permission maps to (see `scopeForPermission` for the
- * shared permission-to-scope table). Legacy keys keep the original shared scopes.
+ * shared permission-to-scope table). Legacy keys (NULL scopes) pass everything
+ * their owner's permissions allow.
  */
 function assertKeyScopeFor(auth: ApiAuthContext, permission: PermissionKey): void {
   const required = scopeForPermission(permission)
-  if (!apiScopeHeld(auth, required)) {
+  if (!hasApiScope(auth.apiKey.scopes, required)) {
     throw new ForbiddenError(
       'FORBIDDEN',
       `This API key is missing the '${required}' scope required by '${permission}'`

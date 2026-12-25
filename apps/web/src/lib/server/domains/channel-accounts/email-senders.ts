@@ -22,7 +22,6 @@ import {
   or,
   sql,
   channelAccounts,
-  emailInboundAddresses,
   emailSenders,
   type ChannelAccount,
   type EmailSenderSurface,
@@ -175,8 +174,7 @@ export async function workspaceAddress(
         isNull(channelAccounts.deletedAt),
         or(
           sql`lower(${channelAccounts.address}) = ${bare}`,
-          sql`lower(${channelAccounts.config}->>'forwardingTarget') = ${bare}`,
-          sql`EXISTS (SELECT 1 FROM ${emailInboundAddresses} WHERE ${emailInboundAddresses.channelAccountId} = ${channelAccounts.id} AND ${emailInboundAddresses.address} = ${bare})`
+          sql`lower(${channelAccounts.config}->>'forwardingTarget') = ${bare}`
         )
       )
     )

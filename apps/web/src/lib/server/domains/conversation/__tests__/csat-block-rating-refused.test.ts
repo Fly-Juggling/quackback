@@ -37,7 +37,6 @@ vi.mock('@/lib/server/realtime/conversation-channels', () => ({
 }))
 vi.mock('../conversation.webhooks', () => ({
   emitConversationCreated: vi.fn().mockResolvedValue(undefined),
-  recordVisitorEvents: vi.fn(),
   emitMessageCreated: vi.fn().mockResolvedValue(undefined),
   emitMessageNoteCreated: vi.fn().mockResolvedValue(undefined),
   emitMessageDeleted: vi.fn().mockResolvedValue(undefined),

@@ -356,20 +356,9 @@ test.describe('REST votes: proxy votes', () => {
         }),
         200
       )
-      const denied = await expectJson(
-        await member.api.post(`/api/v1/posts/${post.id}/vote/proxy`, {
-          data: { voterPrincipalId: b.principalId, createdAt },
-        }),
-        403
-      )
-      expect(denied.error).toMatchObject({
-        code: 'FORBIDDEN',
-        message: 'Author and original date overrides require an admin key with post.set_author',
-      })
-      expect((await votesOf(post.id)).some((v) => v.principalId === b.principalId)).toBe(false)
       await expectJson(
         await member.api.post(`/api/v1/posts/${post.id}/vote/proxy`, {
-          data: { voterPrincipalId: b.principalId },
+          data: { voterPrincipalId: b.principalId, createdAt },
         }),
         200
       )

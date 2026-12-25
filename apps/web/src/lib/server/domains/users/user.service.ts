@@ -26,55 +26,145 @@ import {
   user,
   session,
   conversations,
+  posts,
+  postComments,
+  postCommentReactions,
+  postVotes,
+  conversationMessages,
   userSegments,
   segments,
   userTagAssignments,
   visitorDevices,
 } from '@/lib/server/db'
-import { buildCountCondition, leadEngagementWhere } from './directory-activity'
-import { fetchSegmentsForPrincipals } from './directory-segments'
-import { directoryCounts } from './directory-counts'
-import { PERMISSIONS, type PermissionKey } from '@/lib/shared/permissions'
-import type { SQL } from 'drizzle-orm'
 import type { PrincipalId, SegmentId, UserTagId } from '@quackback/ids'
 import {
   DELETED_USER_PRINCIPAL_ID,
   reattributeAuthoredContent,
 } from '@/lib/server/domains/principals/principal-reattribute'
-import { ForbiddenError, NotFoundError, InternalError } from '@/lib/shared/errors'
+import { NotFoundError, InternalError } from '@/lib/shared/errors'
 import { realEmail } from '@/lib/shared/anonymous-email'
 import { logger } from '@/lib/server/logger'
 import { resolveUserAvatarUrl } from '@/lib/server/domains/principals/principal-display'
-import { lockTeamRoles } from '@/lib/server/domains/roles/role-write-lock'
 import { notTestPrincipal } from '@/lib/server/test-data'
 import { withdrawThreadVotes } from '@/lib/server/domains/posts/post.merge-ids'
 import { EXTERNAL_ID_KEY } from '@/lib/server/domains/users/user.attributes'
 
 const log = logger.child({ component: 'users' })
-import type { PortalUserListParams, PortalUserListResult, PortalUserListItem } from './user.types'
+import type {
+  PortalUserListParams,
+  PortalUserListResult,
+  PortalUserListItem,
+  UserSegmentSummary,
+} from './user.types'
 import { personLanguageColumns, personLanguageOf } from './person-language'
+
+/**
+ * Fetch segment summaries for a set of principal IDs in a single batch query.
+ */
+async function fetchSegmentsForPrincipals(
+  principalIds: string[]
+): Promise<Map<string, UserSegmentSummary[]>> {
+  if (principalIds.length === 0) return new Map()
+
+  const rows = await db
+    .select({
+      principalId: userSegments.principalId,
+      segmentId: segments.id,
+      segmentName: segments.name,
+      segmentColor: segments.color,
+      segmentType: segments.type,
+    })
+    .from(userSegments)
+    .innerJoin(segments, eq(userSegments.segmentId, segments.id))
+    .where(
+      and(
+        inArray(userSegments.principalId, principalIds as PrincipalId[]),
+        isNull(segments.deletedAt)
+      )
+    )
+    .orderBy(asc(segments.name))
+
+  const map = new Map<string, UserSegmentSummary[]>()
+  for (const row of rows) {
+    if (!map.has(row.principalId)) map.set(row.principalId, [])
+    map.get(row.principalId)!.push({
+      id: row.segmentId as SegmentId,
+      name: row.segmentName,
+      color: row.segmentColor,
+      type: row.segmentType as 'manual' | 'dynamic',
+    })
+  }
+  return map
+}
+
+/**
+ * The canonical lead definition. A lead is an ENGAGED anonymous principal:
+ * they authored something (message, post, vote, comment, reaction) or
+ * volunteered a contact email. A minted-but-idle anonymous session is a
+ * visitor, not a lead, and never appears in the directory (the analytics
+ * Visitors section covers that tier). Receiving an agent-started conversation
+ * does not qualify either: the visitor becomes a lead when they reply. All
+ * the EXISTS probes run on indexed principal_id columns.
+ */
+export function leadEngagementWhere() {
+  // The principal itself is never a test customer (callers filter it), so its
+  // own posts and messages are real; engagement with a test customer's idea
+  // is not.
+  return sql`(
+    ${principal.contactEmail} IS NOT NULL
+    OR EXISTS (SELECT 1 FROM ${conversationMessages}
+      WHERE ${conversationMessages.principalId} = ${principal.id}
+        AND ${conversationMessages.workspaceThreadKey} IS NULL)
+    OR EXISTS (SELECT 1 FROM ${posts} WHERE ${posts.principalId} = ${principal.id})
+    OR EXISTS (SELECT 1 FROM ${postVotes}
+      INNER JOIN ${posts} ON ${posts.id} = ${postVotes.postId}
+      WHERE ${postVotes.principalId} = ${principal.id}
+        AND ${notTestPrincipal(posts.principalId)})
+    OR EXISTS (SELECT 1 FROM ${postComments}
+      INNER JOIN ${posts} ON ${posts.id} = ${postComments.postId}
+      WHERE ${postComments.principalId} = ${principal.id}
+        AND ${notTestPrincipal(posts.principalId)})
+    OR EXISTS (SELECT 1 FROM ${postCommentReactions}
+      INNER JOIN ${postComments} ON ${postComments.id} = ${postCommentReactions.commentId}
+      INNER JOIN ${posts} ON ${posts.id} = ${postComments.postId}
+      WHERE ${postCommentReactions.principalId} = ${principal.id}
+        AND ${notTestPrincipal(posts.principalId)}
+        AND ${notTestPrincipal(postComments.principalId)})
+  )`
+}
+
+/**
+ * Build a SQL comparison for activity count filters.
+ */
+function buildCountCondition(countExpr: ReturnType<typeof sql>, op: string, value: number) {
+  switch (op) {
+    case 'gt':
+      return sql`${countExpr} > ${value}`
+    case 'gte':
+      return sql`${countExpr} >= ${value}`
+    case 'lt':
+      return sql`${countExpr} < ${value}`
+    case 'lte':
+      return sql`${countExpr} <= ${value}`
+    case 'eq':
+      return sql`${countExpr} = ${value}`
+    default:
+      return sql`${countExpr} >= ${value}`
+  }
+}
 
 /**
  * List portal users for an organization with activity counts
  *
  * Queries principal table for role='user'.
- * Fetch activity counts after paging. For an unfiltered activity sort,
- * score the directory with one grouped pass over the relevant activity.
+ * Activity counts use indexed correlated probes so a page does not aggregate
+ * the complete posts, comments, votes, sessions, and devices tables.
  *
  * Supports optional filtering by segment IDs (OR logic — users in ANY selected segment).
  */
 export async function listPortalUsers(
-  params: PortalUserListParams,
-  permissions: Iterable<PermissionKey>,
-  options: { countOnly?: boolean } = {}
+  params: PortalUserListParams = {}
 ): Promise<PortalUserListResult> {
-  const held = new Set(permissions)
-  const showSegments = held.has(PERMISSIONS.SEGMENT_VIEW)
-  // Reject a restricted filter even for counts. Dropping it would silently
-  // widen a filtered download to everyone in the directory.
-  if (!showSegments && params.segmentIds?.length) {
-    throw new ForbiddenError('SEGMENT_VIEW_REQUIRED', 'Viewing segments requires segment.view')
-  }
   try {
     const {
       search,
@@ -95,8 +185,28 @@ export async function listPortalUsers(
       lifecycle = 'users',
     } = params
 
-    const activity = directoryCounts(held)
-    const { postCountExpr, commentCountExpr, voteCountExpr } = activity
+    // Correlated index probes keep the common page query bounded to the
+    // filtered principals instead of grouping every row in five whole tables.
+    // The listed principal is never a test customer (filtered below), so its
+    // own posts are real; comments and votes on a test customer's idea are not.
+    const postCountExpr = sql<number>`(
+      SELECT count(*)::int FROM ${posts} activity_posts
+      WHERE activity_posts.principal_id = ${principal.id}
+        AND activity_posts.deleted_at IS NULL
+    )`
+    const commentCountExpr = sql<number>`(
+      SELECT count(*)::int FROM ${postComments} activity_comments
+      INNER JOIN ${posts} activity_posts ON activity_posts.id = activity_comments.post_id
+      WHERE activity_comments.principal_id = ${principal.id}
+        AND activity_comments.deleted_at IS NULL
+        AND ${notTestPrincipal(sql`activity_posts.principal_id`)}
+    )`
+    const voteCountExpr = sql<number>`(
+      SELECT count(*)::int FROM ${postVotes} activity_votes
+      INNER JOIN ${posts} activity_posts ON activity_posts.id = activity_votes.post_id
+      WHERE activity_votes.principal_id = ${principal.id}
+        AND ${notTestPrincipal(sql`activity_posts.principal_id`)}
+    )`
     const lastSeenExpr = sql<Date | null>`greatest(
       (SELECT max(activity_sessions.updated_at) FROM ${session} activity_sessions
        WHERE activity_sessions.user_id = ${user.id}),
@@ -104,14 +214,17 @@ export async function listPortalUsers(
        WHERE activity_devices.principal_id = ${principal.id})
     )`
 
-    // Identified users and engaged anonymous leads never mix.
-    const directory = and(
-      eq(principal.role, 'user'),
-      notTestPrincipal(principal.id),
-      eq(principal.type, lifecycle === 'leads' ? 'anonymous' : 'user'),
-      lifecycle === 'leads' ? leadEngagementWhere(held) : undefined
-    )
-    const conditions: SQL[] = []
+    // Build conditions array - filter for role='user' (portal users only)
+    const conditions = [eq(principal.role, 'user'), notTestPrincipal(principal.id)]
+
+    // Lifecycle view: identified users by default, engaged anonymous
+    // principals (leads) on request. The two views never mix.
+    conditions.push(eq(principal.type, lifecycle === 'leads' ? 'anonymous' : 'user'))
+
+    if (lifecycle === 'leads') {
+      conditions.push(leadEngagementWhere())
+    }
+
     if (search) {
       conditions.push(
         or(
@@ -154,9 +267,6 @@ export async function listPortalUsers(
     if (customAttrs && customAttrs.length > 0) {
       for (const attr of customAttrs) {
         const jsonVal = sql`(${user.metadata}::jsonb->>${attr.key})`
-        // Old records can still contain text for a numeric attribute. Treat
-        // those rows as non-matches instead of aborting the whole directory.
-        const numeric = sql`(CASE WHEN ${jsonVal} ~ '^[+-]?[0-9]{1,64}([.][0-9]{1,64})?$' THEN (${jsonVal})::numeric END)`
         switch (attr.op) {
           case 'eq':
             conditions.push(sql`${jsonVal} = ${attr.value}`)
@@ -174,16 +284,16 @@ export async function listPortalUsers(
             conditions.push(sql`${jsonVal} ILIKE ${'%' + attr.value}`)
             break
           case 'gt':
-            conditions.push(sql`${numeric} > ${Number(attr.value)}`)
+            conditions.push(sql`(${jsonVal})::numeric > ${Number(attr.value)}`)
             break
           case 'gte':
-            conditions.push(sql`${numeric} >= ${Number(attr.value)}`)
+            conditions.push(sql`(${jsonVal})::numeric >= ${Number(attr.value)}`)
             break
           case 'lt':
-            conditions.push(sql`${numeric} < ${Number(attr.value)}`)
+            conditions.push(sql`(${jsonVal})::numeric < ${Number(attr.value)}`)
             break
           case 'lte':
-            conditions.push(sql`${numeric} <= ${Number(attr.value)}`)
+            conditions.push(sql`(${jsonVal})::numeric <= ${Number(attr.value)}`)
             break
           case 'is_set':
             conditions.push(sql`${jsonVal} IS NOT NULL`)
@@ -203,13 +313,7 @@ export async function listPortalUsers(
           db
             .select({ principalId: userSegments.principalId })
             .from(userSegments)
-            .innerJoin(segments, eq(userSegments.segmentId, segments.id))
-            .where(
-              and(
-                inArray(userSegments.segmentId, segmentIds as SegmentId[]),
-                isNull(segments.deletedAt)
-              )
-            )
+            .where(inArray(userSegments.segmentId, segmentIds as SegmentId[]))
         )
       )
     }
@@ -227,43 +331,24 @@ export async function listPortalUsers(
       )
     }
 
-    const whereClause = and(directory, ...conditions)
-    const countRows = () =>
-      db
-        .select({ count: sql<number>`count(*)::int` })
-        .from(principal)
-        .innerJoin(user, eq(principal.userId, user.id))
-        .where(whereClause)
-    // The directory badges need one total each. Do not hydrate a throwaway
-    // page, fetch its segments, or aggregate its activity.
-    if (options.countOnly) {
-      const [result] = await countRows()
-      return { items: [], total: Number(result?.count ?? 0), hasMore: false }
-    }
+    const whereClause = and(...conditions)
 
-    // An unfiltered activity sort has to score everyone before LIMIT.
-    // Aggregate each relevant source once instead of probing per person.
-    // Keep indexed probes for selective filters and leads in activity sorts.
-    let rankingSources: SQL[] | undefined
-    let orderBy: SQL
+    // Build sort order
+    let orderBy
     switch (sort) {
       case 'oldest':
         orderBy = asc(principal.createdAt)
         break
       case 'most_active':
-        rankingSources = [activity.postActivity, activity.commentActivity, activity.voteActivity]
         orderBy = desc(sql`${postCountExpr} + ${commentCountExpr} + ${voteCountExpr}`)
         break
       case 'most_posts':
-        rankingSources = [activity.postActivity]
         orderBy = desc(postCountExpr)
         break
       case 'most_comments':
-        rankingSources = [activity.commentActivity]
         orderBy = desc(commentCountExpr)
         break
       case 'most_votes':
-        rankingSources = [activity.voteActivity]
         orderBy = desc(voteCountExpr)
         break
       case 'last_active':
@@ -277,71 +362,45 @@ export async function listPortalUsers(
         orderBy = desc(principal.createdAt)
     }
 
-    // A cursor can skip hundreds of people even with a small limit. Compute
-    // display counts only for the returned page. If counts determine which
-    // people qualify or their order, keep them in the selecting statement.
-    const batchCounts =
-      (sort === 'newest' || sort === 'oldest' || sort === 'name' || sort === 'last_active') &&
-      !postCountFilter &&
-      !voteCountFilter &&
-      !commentCountFilter
-    const zero = sql<number>`0`
-    const pageQuery = db
-      .select({
-        principalId: principal.id,
-        userId: user.id,
-        name: user.name,
-        email: user.email,
-        image: user.image,
-        imageKey: user.imageKey,
-        emailVerified: user.emailVerified,
-        metadata: user.metadata,
-        principalType: principal.type,
-        contactEmail: principal.contactEmail,
-        country: user.country,
-        language: personLanguageColumns(),
-        joinedAt: principal.createdAt,
-        postCount: batchCounts ? zero : postCountExpr,
-        commentCount: batchCounts ? zero : commentCountExpr,
-        voteCount: batchCounts ? zero : voteCountExpr,
-        lastSeenAt: lastSeenExpr,
-      })
-      .from(principal)
-      .innerJoin(user, eq(principal.userId, user.id))
-    if (rankingSources && lifecycle === 'users' && !conditions.length) {
-      // Join each source before grouping. With many anonymous votes and few
-      // customers, Postgres can look up just those customers' activity by ID.
-      const sources = rankingSources.map(
-        (source) => sql`
-          SELECT activity.principal_id
-          FROM (${source}) activity
-          INNER JOIN eligible ON eligible.id = activity.principal_id`
-      )
-      pageQuery.leftJoin(
-        sql`(
-          WITH eligible AS (SELECT ${principal.id} FROM ${principal} WHERE ${directory})
-          SELECT principal_id, count(*) AS score
-          FROM (${sql.join(sources, sql` UNION ALL `)}) activity
-          GROUP BY principal_id
-        ) totals`,
-        sql`totals.principal_id = ${principal.id}`
-      )
-      orderBy = desc(sql`COALESCE(totals.score, 0)`)
-    }
+    // Main query plus a matching filtered count.
     const [usersResult, countResult] = await Promise.all([
-      // A batch import can give many people the same sort value. Keep the
-      // same total order when the next page asks for a different limit.
-      pageQuery.where(whereClause).orderBy(orderBy, desc(principal.id)).limit(limit).offset(offset),
-      countRows(),
+      db
+        .select({
+          principalId: principal.id,
+          userId: user.id,
+          name: user.name,
+          email: user.email,
+          image: user.image,
+          imageKey: user.imageKey,
+          emailVerified: user.emailVerified,
+          metadata: user.metadata,
+          principalType: principal.type,
+          contactEmail: principal.contactEmail,
+          country: user.country,
+          language: personLanguageColumns(),
+          joinedAt: principal.createdAt,
+          postCount: postCountExpr,
+          commentCount: commentCountExpr,
+          voteCount: voteCountExpr,
+          lastSeenAt: lastSeenExpr,
+        })
+        .from(principal)
+        .innerJoin(user, eq(principal.userId, user.id))
+        .where(whereClause)
+        .orderBy(orderBy)
+        .limit(limit)
+        .offset(offset),
+      db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(principal)
+        .innerJoin(user, eq(principal.userId, user.id))
+        .where(whereClause),
     ])
 
     const total = Number(countResult[0]?.count ?? 0)
 
-    const ids = usersResult.map((row) => row.principalId)
-    const [segmentMap, pageCounts] = await Promise.all([
-      showSegments ? fetchSegmentsForPrincipals(ids) : undefined,
-      batchCounts && ids.length ? activity.forPage(ids) : undefined,
-    ])
+    // Batch-fetch segments for the returned users
+    const segmentMap = await fetchSegmentsForPrincipals(usersResult.map((r) => r.principalId))
 
     const items: PortalUserListItem[] = usersResult.map((row) => ({
       principalId: row.principalId,
@@ -359,10 +418,10 @@ export async function listPortalUsers(
       language: personLanguageOf(row.language),
       joinedAt: row.joinedAt,
       lastSeenAt: row.lastSeenAt ? new Date(row.lastSeenAt) : null,
-      postCount: Number(pageCounts?.get(row.principalId)?.postCount ?? row.postCount),
-      commentCount: Number(pageCounts?.get(row.principalId)?.commentCount ?? row.commentCount),
-      voteCount: Number(pageCounts?.get(row.principalId)?.voteCount ?? row.voteCount),
-      segments: segmentMap?.get(row.principalId) ?? [],
+      postCount: Number(row.postCount),
+      commentCount: Number(row.commentCount),
+      voteCount: Number(row.voteCount),
+      segments: segmentMap.get(row.principalId) ?? [],
     }))
 
     return {
@@ -407,40 +466,45 @@ export async function listPortalUsers(
  */
 export async function removePortalUser(principalId: PrincipalId): Promise<void> {
   try {
-    const [{ purgeTestCustomerOf }, { revokeApiKeysCreatedBy }] = await Promise.all([
-      import('@/lib/server/test-customer'),
-      import('@/lib/server/domains/principals/principal.factory'),
-    ])
-    const userId = await db.transaction(async (tx) => {
-      // A pending invitation can turn a portal user into a teammate. Take
-      // the team lock before the person and any keys, as role changes do.
-      // NO KEY UPDATE keeps a role change out but lets a writer that already
-      // holds a post or comment finish checking its author or voter.
-      await lockTeamRoles(tx)
-      const [person] = await tx
-        .select({ userId: principal.userId })
-        .from(principal)
-        .where(
-          and(
-            eq(principal.id, principalId),
-            eq(principal.role, 'user'),
-            // The placeholder also has role='user'. It owns the content
-            // kept from previous removals and must never be deleted.
-            ne(principal.id, DELETED_USER_PRINCIPAL_ID)
-          )
-        )
-        .limit(1)
-        .for('no key update')
-      if (!person) {
-        throw new NotFoundError(
-          'USER_NOT_FOUND',
-          `Portal user with principal ID ${principalId} not found`
-        )
-      }
+    const existingPrincipal = await db.query.principal.findFirst({
+      where: and(
+        eq(principal.id, principalId),
+        eq(principal.role, 'user'),
+        // The placeholder shares role='user' but is not a person. Removing it
+        // would re-attribute its content to itself and then strand every
+        // earlier removal's content on a deleted row.
+        ne(principal.id, DELETED_USER_PRINCIPAL_ID)
+      ),
+    })
 
-      // Verification and password reset update the account before they clear
-      // sessions. Take the same lock here, then revoke sessions after the wait.
-      if (person.userId) {
+    if (!existingPrincipal) {
+      throw new NotFoundError(
+        'USER_NOT_FOUND',
+        `Portal user with principal ID ${principalId} not found`
+      )
+    }
+
+    const userId = existingPrincipal.userId
+
+    await db.transaction(async (tx) => {
+      // A former teammate's test customer and its test data go first: its
+      // threads and ideas hold RESTRICT references the cascade cannot clear.
+      const { purgeTestCustomerOf } = await import('@/lib/server/test-customer')
+      await purgeTestCustomerOf(tx, principalId)
+      // A former teammate's API keys act for them; revoke them before the
+      // delete below detaches the keys from their creator.
+      const { revokeApiKeysCreatedBy } =
+        await import('@/lib/server/domains/principals/principal.factory')
+      await revokeApiKeysCreatedBy(tx, principalId)
+      // Clear the visitor email while the conversations still name this
+      // person: re-attribution moves them to the placeholder.
+      await tx
+        .update(conversations)
+        .set({ visitorEmail: null })
+        .where(eq(conversations.visitorPrincipalId, principalId))
+      await reattributeAuthoredContent(tx, principalId)
+      if (userId) {
+        await tx.delete(session).where(eq(session.userId, userId))
         // Release widget identity keys so a later ssoToken with this `sub`
         // cannot resolve the husk. Email stays for a same-address portal re-join.
         await tx
@@ -450,24 +514,7 @@ export async function removePortalUser(principalId: PrincipalId): Promise<void> 
             metadata: sql`(coalesce(nullif(${user.metadata}, ''), '{}')::jsonb - ${EXTERNAL_ID_KEY}::text)::text`,
             updatedAt: new Date(),
           })
-          .where(eq(user.id, person.userId))
-      }
-
-      // A former teammate's test customer and its test data go first: its
-      // threads and ideas hold RESTRICT references the cascade cannot clear.
-      await purgeTestCustomerOf(tx, principalId)
-      // A former teammate's API keys act for them; revoke them before the
-      // delete below detaches the keys from their creator.
-      await revokeApiKeysCreatedBy(tx, principalId)
-      // Clear the visitor email while the conversations still name this
-      // person: re-attribution moves them to the placeholder.
-      await tx
-        .update(conversations)
-        .set({ visitorEmail: null })
-        .where(eq(conversations.visitorPrincipalId, principalId))
-      await reattributeAuthoredContent(tx, principalId)
-      if (person.userId) {
-        await tx.delete(session).where(eq(session.userId, person.userId))
+          .where(eq(user.id, userId))
       }
       // Their votes cascade away with the principal; the stored counts on the
       // posts they voted on drop with them.
@@ -475,7 +522,6 @@ export async function removePortalUser(principalId: PrincipalId): Promise<void> 
       // Delete principal record (user record is retained; the FK cascades the
       // other way, from user to principal)
       await tx.delete(principal).where(eq(principal.id, principalId))
-      return person.userId
     })
 
     if (userId) {

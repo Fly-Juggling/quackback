@@ -88,7 +88,7 @@ export const csvRowSchema = z
     })
   })
 
-interface ParsedRow {
+export interface ProcessedRow {
   title: string
   content: string
   boardId: BoardId
@@ -100,26 +100,17 @@ interface ParsedRow {
   statusLabel: string | null
   authorName: string | null
   authorEmail: string | null
-  emailVerified: boolean
+  isNewAuthor: boolean
   /** The vote_count cell, or null when it was blank. */
   voteCount: number | null
   createdAt: Date
   tagNames: string[]
+  principalId: PrincipalId
   sourceId: string | null
   /** Slug of a board this row needs created (null when it matched an existing board). */
   pendingBoardSlug: string | null
   /** Slug of a status this row needs created (null when it matched an existing status). */
   pendingStatusSlug: string | null
-}
-
-interface ValidRow {
-  row: ParsedRow
-  index: number
-}
-
-export interface ProcessedRow extends ParsedRow {
-  principalId: PrincipalId
-  isNewAuthor: boolean
 }
 
 export interface ResolvedRow {
@@ -225,28 +216,31 @@ function legacyStatusFor(status?: {
 
 /**
  * Validate and resolve a batch of raw CSV rows: status/board lookups, tag
- * parsing, and author validation. Read-only against posts/tags — safe to
+ * parsing, and author resolution. Read-only against posts/tags — safe to
  * call for a dry run. `tagsToCreate` is mutated so callers can pre-generate
  * IDs for genuinely new tag names across the whole batch; `statusesToCreate`
  * and `boardsToCreate` (slug -> display name) collect unknown values the same
  * way — the commit path creates them, the dry run reports them.
  */
-export function prepareRows(
+export async function resolveRows(
   rows: Record<string, string>[],
   defaultBoardId: BoardId,
   startIndex: number,
+  userResolver: ImportUserResolver,
   ctx: RowContext,
   tagsToCreate: Set<string>,
   statusesToCreate: Map<string, string>,
   boardsToCreate: Map<string, string>
-): { validRows: ValidRow[]; errors: ImportRowError[]; skipped: number } {
-  const validRows: ValidRow[] = []
+): Promise<{ validRows: ResolvedRow[]; errors: ImportRowError[]; skipped: number }> {
+  const validRows: ResolvedRow[] = []
   const errors: ImportRowError[] = []
   let skipped = 0
 
   for (let i = 0; i < rows.length; i++) {
     const rowIndex = startIndex + i + 1 // 1-indexed, excluding header
-    const parseResult = csvRowSchema.safeParse(rows[i])
+    const rawRow = rows[i]
+
+    const parseResult = csvRowSchema.safeParse(rawRow)
     if (!parseResult.success) {
       errors.push({
         row: rowIndex,
@@ -322,6 +316,17 @@ export function prepareRows(
       }
     }
 
+    // A row's author is "new" when this call is the one that queued it for
+    // creation (pendingCount grows by one). Comparing before/after avoids
+    // false positives on later rows once the queue is non-empty.
+    const pendingBefore = userResolver.pendingCount
+    const principalId = await userResolver.resolve(
+      row.author_email || null,
+      row.author_name || null,
+      row.email_verified
+    )
+    const isNewAuthor = userResolver.pendingCount > pendingBefore
+
     validRows.push({
       row: {
         title: row.title,
@@ -334,10 +339,11 @@ export function prepareRows(
         statusLabel,
         authorName: row.author_name || null,
         authorEmail: row.author_email || null,
-        emailVerified: row.email_verified,
+        isNewAuthor,
         voteCount: row.vote_count ?? null,
         createdAt: row.created_at,
         tagNames,
+        principalId,
         sourceId: row.source_id || null,
         pendingBoardSlug,
         pendingStatusSlug,
@@ -347,27 +353,4 @@ export function prepareRows(
   }
 
   return { validRows, errors, skipped }
-}
-
-/** Only the preview sample and the rows being written need an author ID. */
-export async function resolveAuthors(
-  rows: ValidRow[],
-  userResolver: ImportUserResolver
-): Promise<ResolvedRow[]> {
-  await userResolver.preload(
-    rows.map(({ row }) => ({ email: row.authorEmail, name: row.authorName }))
-  )
-  const resolved: ResolvedRow[] = []
-  for (const { row, index } of rows) {
-    // Only the first occurrence queues a new person, even across batches.
-    const pendingBefore = userResolver.pendingCount
-    const principalId = await userResolver.resolve(
-      row.authorEmail,
-      row.authorName,
-      row.emailVerified
-    )
-    const isNewAuthor = userResolver.pendingCount > pendingBefore
-    resolved.push({ index, row: { ...row, principalId, isNewAuthor } })
-  }
-  return resolved
 }

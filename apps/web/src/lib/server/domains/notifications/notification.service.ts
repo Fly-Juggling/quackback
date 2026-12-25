@@ -12,6 +12,7 @@ import {
   db,
   eq,
   and,
+  or,
   desc,
   isNull,
   isNotNull,
@@ -24,13 +25,14 @@ import {
 import type { NotificationId, PrincipalId } from '@quackback/ids'
 import { createId } from '@quackback/ids'
 import { NotFoundError } from '@/lib/shared/errors'
-import { ANONYMOUS_ACTOR, canViewPost, type Actor } from '@/lib/server/policy'
 import {
-  visiblePostJoin,
-  visibleBoardJoin,
-  openableBell,
-  type NotificationSources,
-} from './notification-audience'
+  ANONYMOUS_ACTOR,
+  boardViewFilter,
+  canViewPost,
+  postTestViewFilter,
+  postViewFilter,
+  type Actor,
+} from '@/lib/server/policy'
 import { logger } from '@/lib/server/logger'
 
 const log = logger.child({ component: 'notifications' })
@@ -90,6 +92,35 @@ export async function createNotification(
 }
 
 /**
+ * The post and board a bell points at, joined only when the actor may still
+ * see them: a deleted post or board, or one outside the actor's audience,
+ * joins as null.
+ */
+function visiblePostJoin(actor: Actor) {
+  return and(
+    eq(inAppNotifications.postId, posts.id),
+    isNull(posts.deletedAt),
+    postTestViewFilter(actor)
+  )
+}
+
+function visibleBoardJoin(actor: Actor) {
+  return and(eq(posts.boardId, boards.id), isNull(boards.deletedAt), boardViewFilter(actor))
+}
+
+/**
+ * Whether a bell is one the actor can open, as SQL over the joins below. It is
+ * the list's redaction rule (see the mapper in getNotificationsForMember), so
+ * the unread counts leave out exactly the bells the list redacts.
+ */
+function openableBell(actor: Actor) {
+  return or(
+    isNull(inAppNotifications.postId),
+    and(isNotNull(posts.id), isNotNull(boards.id), postViewFilter(actor))
+  )
+}
+
+/**
  * Get notifications for a member with pagination.
  *
  * The `actor` parameter drives per-board audience filtering on the
@@ -126,7 +157,6 @@ export async function getNotificationsForMember(
   // with a neutral placeholder.
   const rows = await db
     .select({
-      visible: openableBell(actor),
       id: inAppNotifications.id,
       principalId: inAppNotifications.principalId,
       type: inAppNotifications.type,
@@ -148,7 +178,7 @@ export async function getNotificationsForMember(
     .leftJoin(posts, visiblePostJoin(actor))
     .leftJoin(boards, visibleBoardJoin(actor))
     .where(where)
-    .orderBy(desc(inAppNotifications.createdAt), desc(inAppNotifications.id))
+    .orderBy(desc(inAppNotifications.createdAt))
     .limit(limit)
     .offset(offset)
 
@@ -175,7 +205,7 @@ export async function getNotificationsForMember(
     // Any of those redact title/body/metadata to a neutral placeholder
     // so the row stays in the feed without disclosing post text or
     // comment preview embedded at notification creation time.
-    let denied = !row.visible
+    let denied = false
     if (row.postId !== null) {
       if (!row.postTitle || !row.boardSlug || !row.boardAccess) {
         // The post was deleted, the board was deleted, or the
@@ -199,8 +229,8 @@ export async function getNotificationsForMember(
       type: row.type as NotificationType,
       title: denied ? 'Notification' : row.title,
       body: denied ? 'This activity is no longer visible to you.' : row.body,
-      postId: denied ? null : row.postId,
-      commentId: denied ? null : row.commentId,
+      postId: row.postId,
+      commentId: row.commentId,
       metadata: denied ? null : (row.metadata as Record<string, unknown> | null),
       readAt: row.readAt,
       archivedAt: row.archivedAt,
@@ -230,11 +260,7 @@ export async function getNotificationsForMember(
  * a deleted or hidden post never holds the badge up. The actor is required: an
  * anonymous default would leave out bells on boards the reader can see.
  */
-export async function getUnreadCount(
-  principalId: PrincipalId,
-  actor: Actor,
-  sources?: NotificationSources
-): Promise<number> {
+export async function getUnreadCount(principalId: PrincipalId, actor: Actor): Promise<number> {
   const result = await db
     .select({ count: sql<number>`count(*)::int`.as('count') })
     .from(inAppNotifications)
@@ -245,7 +271,7 @@ export async function getUnreadCount(
         eq(inAppNotifications.principalId, principalId),
         isNull(inAppNotifications.archivedAt),
         isNull(inAppNotifications.readAt),
-        openableBell(actor, sources)
+        openableBell(actor)
       )
     )
 

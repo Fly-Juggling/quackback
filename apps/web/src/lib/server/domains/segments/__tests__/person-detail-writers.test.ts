@@ -87,8 +87,7 @@ const LEDGER: Record<string, Entry> = {
     calls: 1,
     uncovered: [CONTACT_EMAIL],
   },
-  'lib/server/domains/principals/own-profile.ts': { writes: 1, covered: 1, calls: 1 },
-  'lib/server/domains/principals/own-avatar.ts': exempt(AVATAR),
+  'lib/server/functions/user.ts': { writes: 3, covered: 1, calls: 1, uncovered: [AVATAR, AVATAR] },
   'lib/server/integrations/user-sync-handler.ts': { writes: 1, covered: 1, calls: 1 },
   'routes/api/user/profile.ts': { writes: 2, covered: 1, calls: 1, uncovered: [AVATAR] },
   // The call follows the update it sends through the shared write in
@@ -281,7 +280,7 @@ describe('person-detail writers re-evaluate dynamic segments', () => {
     const reset = authSource('async onPasswordReset(', '\n      },')
     expect(reset).toMatch(/\.update\(userTable\)[\s\S]*emailVerified: true/)
     // It also removes the provider links, so the sign-up source is re-read.
-    expect(reset).toMatch(/\.update\(userTable\)[\s\S]*clearUnprovenAccess\(/)
+    expect(reset).toMatch(/clearUnprovenAccess\(/)
     expect(reset).toMatch(
       /reevaluateSegmentsForPerson\([\s\S]*\['email_verified', 'signup_source'\],\s*'password_reset'/
     )

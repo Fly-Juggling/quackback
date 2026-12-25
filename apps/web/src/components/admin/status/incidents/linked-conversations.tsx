@@ -15,7 +15,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useLocalDateFormatter } from '@/components/ui/local-date'
-import { useIncidentLinkAccess } from './use-incident-link-access'
+import { usePermission } from '@/lib/client/hooks/use-permission'
+import { PERMISSIONS } from '@/lib/shared/permissions'
 import { toastError, toastErrorLine } from '@/lib/client/error-notice'
 import { listConversationsFn } from '@/lib/server/functions/conversation'
 import {
@@ -28,7 +29,7 @@ import {
 } from '@/lib/client/queries/status-links'
 import { StatusCard } from '../status-cards'
 import { linkRefusalLabel, replyStateLabel, waitingLabel } from './linked-labels'
-import { PlannedReply, SharedReplyNotice } from './planned-reply'
+import { PlannedReply } from './planned-reply'
 
 export function LinkedConversations({
   targetId,
@@ -40,9 +41,10 @@ export function LinkedConversations({
   compact?: boolean
 }) {
   const intl = useIntl()
-  const { canPublish, canLink } = useIncidentLinkAccess()
-  const { data } = useQuery({ ...statusLinkQueries.incident(targetId), enabled: canPublish })
-  if (!canPublish || !data) return null
+  const canReply = usePermission(PERMISSIONS.CONVERSATION_REPLY)
+  const canView = usePermission(PERMISSIONS.CONVERSATION_VIEW)
+  const { data } = useQuery(statusLinkQueries.incident(targetId))
+  if (!data) return null
   const total = data.conversations.length + data.hiddenCount
   const open = data.target.end === null
   const title = intl.formatMessage(
@@ -52,12 +54,15 @@ export function LinkedConversations({
     },
     { count: total }
   )
-  const picker = canLink && open ? <ConversationPicker targetId={data.target.id} /> : undefined
+  const picker =
+    canReply && canView && open ? <ConversationPicker targetId={data.target.id} /> : undefined
   const content = (
     <>
-      {total > 0 && <ConversationList data={data} canEdit={canLink && open} />}
-      {open && total > 0 && <PlannedReply key={data.target.reply.body} target={data.target} />}
-      {!open && <ReplyResults data={data} />}
+      {total > 0 && <ConversationList data={data} canEdit={canReply && open} />}
+      {open && total > 0 && (
+        <PlannedReply key={data.target.reply.body} target={data.target} canEdit={canReply} />
+      )}
+      {!open && <ReplyResults data={data} canRetry={canReply} />}
     </>
   )
 
@@ -165,8 +170,7 @@ function ConversationList({ data, canEdit }: { data: IncidentLinks; canEdit: boo
 }
 
 /** After it ended: how many replies went out, and Send again for the failures. */
-function ReplyResults({ data }: { data: IncidentLinks }) {
-  const { canLink, canReplyToAll } = useIncidentLinkAccess()
+function ReplyResults({ data, canRetry }: { data: IncidentLinks; canRetry: boolean }) {
   const intl = useIntl()
   const retry = useRetryLinkedReplies()
   const failed = data.conversations.filter((c) => c.replyState === 'failed').length
@@ -223,8 +227,7 @@ function ReplyResults({ data }: { data: IncidentLinks }) {
             </div>
           )}
       </div>
-      {canLink && !canReplyToAll && failed > 0 && waiting === 0 && <SharedReplyNotice />}
-      {canReplyToAll && failed > 0 && waiting === 0 && (
+      {canRetry && failed > 0 && waiting === 0 && (
         <Button
           size="sm"
           variant="outline"

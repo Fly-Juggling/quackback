@@ -22,10 +22,6 @@ const STATUS_LABEL: Record<InvitesStatus, MessageDescriptor> = {
   all: { id: 'admin.people.invitations.all', defaultMessage: 'All' },
 }
 
-const inviteHint: MessageDescriptor = {
-  id: 'admin.people.invitations.emptyAll',
-  defaultMessage: 'Invite users to give them access to your portal.',
-}
 const EMPTY_COPY: Record<InvitesStatus, { title: MessageDescriptor; body: MessageDescriptor }> = {
   pending: {
     title: { id: 'admin.people.invitations.emptyTitle', defaultMessage: 'No invitations yet' },
@@ -49,11 +45,17 @@ const EMPTY_COPY: Record<InvitesStatus, { title: MessageDescriptor; body: Messag
       id: 'admin.people.invitations.emptyExpiredTitle',
       defaultMessage: 'No expired invitations',
     },
-    body: inviteHint,
+    body: {
+      id: 'admin.people.invitations.emptyExpired',
+      defaultMessage: 'Pending invitations expire after 30 days and show here to resend.',
+    },
   },
   all: {
     title: { id: 'admin.people.invitations.emptyTitle', defaultMessage: 'No invitations yet' },
-    body: inviteHint,
+    body: {
+      id: 'admin.people.invitations.emptyAll',
+      defaultMessage: 'Invite users to give them access to your portal.',
+    },
   },
 }
 
@@ -87,10 +89,6 @@ export function InvitationsView({ status }: InvitationsViewProps) {
   // server-side filter would only matter at the thousands.
   const visible = useMemo(() => {
     if (status === 'all') return portal.invites
-    // A held invitation has yet to be sent, so it lists with the pending ones.
-    if (status === 'pending') {
-      return portal.invites.filter((i) => i.status === 'pending' || i.status === 'held')
-    }
     return portal.invites.filter((i) => i.status === status)
   }, [portal.invites, status])
 
@@ -137,7 +135,7 @@ export function InvitationsView({ status }: InvitationsViewProps) {
       {/* Inline status messages */}
       {(portal.lastSentSummary || portal.actionError || portal.resendConfirm) && (
         <div className="px-4 pt-3 space-y-1 sm:px-6">
-          {portal.lastSentSummary && <InviteSentNotice {...portal.lastSentSummary} />}
+          {portal.lastSentSummary && <InviteSentNotice sent={portal.lastSentSummary} />}
           {portal.actionError && (
             <p className="text-xs text-destructive" role="alert">
               {inviteActionErrorText(intl, portal.actionError)}
@@ -155,7 +153,7 @@ export function InvitationsView({ status }: InvitationsViewProps) {
       )}
 
       {/* List */}
-      <div className="w-full max-w-5xl flex-1 overflow-y-auto px-4 py-3 max-lg:pb-20 sm:px-6">
+      <div className="w-full max-w-5xl flex-1 overflow-y-auto px-4 py-3 sm:px-6">
         {portal.isLoading ? (
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <ArrowPathIcon className="h-3.5 w-3.5 animate-spin" />

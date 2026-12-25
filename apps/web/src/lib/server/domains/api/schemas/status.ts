@@ -292,10 +292,6 @@ const StatusIncidentSchema = z.object({
 
 const CreateStatusIncidentSchema = z
   .object({
-    templateId: TypeIdSchema.optional().meta({
-      description:
-        'Record which incident template you used. Supply the actual title and body separately.',
-    }),
     kind: z.enum(['incident', 'maintenance']),
     title: z.string().min(1).max(200),
     status: IncidentLifecycleStatusSchema,
@@ -323,10 +319,6 @@ const CreateStatusIncidentSchema = z
 
 const PostIncidentUpdateSchema = z
   .object({
-    templateId: TypeIdSchema.optional().meta({
-      description:
-        'Record which incident template you used. Supply the actual title and body separately.',
-    }),
     status: IncidentLifecycleStatusSchema,
     body: z.string().min(1),
     skipRestore: z.boolean().optional().meta({

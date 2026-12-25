@@ -72,15 +72,12 @@ export const planLimits = {
 
 /**
  * The last full day to fix as the banner names it: the UTC date before
- * `graceEndsAt`, as "Nov 23", or as "Jan 1, 2027" when it falls in another
- * year than `now`.
+ * `graceEndsAt`, as "Nov 23".
  */
-export function deadlineText(graceEndsAt: string, now = new Date()): string {
-  const day = new Date(Date.parse(graceEndsAt) - DAY)
-  return day.toLocaleDateString('en-US', {
+export function deadlineText(graceEndsAt: string): string {
+  return new Date(Date.parse(graceEndsAt) - DAY).toLocaleDateString('en-US', {
     month: 'short',
     day: 'numeric',
-    ...(day.getUTCFullYear() !== now.getUTCFullYear() && { year: 'numeric' }),
     timeZone: 'UTC',
   })
 }

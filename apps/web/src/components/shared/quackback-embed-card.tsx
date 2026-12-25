@@ -385,12 +385,7 @@ export function QuackbackEmbedCard({
         <p className="mt-1 text-[11px] text-muted-foreground">
           <LocalDate
             date={data.publishedAt}
-            options={{
-              month: 'short',
-              day: 'numeric',
-              year: 'numeric',
-              ...(data.dateOnly && { timeZone: 'UTC' }),
-            }}
+            options={{ month: 'short', day: 'numeric', year: 'numeric' }}
           />
         </p>
       )}

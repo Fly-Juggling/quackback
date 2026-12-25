@@ -22,19 +22,21 @@
  * it; who may put such a step in a workflow is checked at save
  * (workflow-subject.ts).
  */
-import type { PrincipalId, StatusMonitorDowntimeId, IntegrationId } from '@quackback/ids'
+import type {
+  PrincipalId,
+  StatusMonitorDowntimeId,
+  WorkflowRunId,
+  IntegrationId,
+} from '@quackback/ids'
 import {
   and,
   db,
   eq,
   inArray,
-  inAppNotifications,
-  sql,
   integrations,
   principal,
   statusMonitorDowntimes,
   type Workflow,
-  type WorkflowRun,
 } from '@/lib/server/db'
 import { PERMISSIONS, type PermissionKey } from '@/lib/shared/permissions'
 import type { Actor } from '@/lib/server/policy/types'
@@ -53,11 +55,7 @@ import {
   type StatusWorkflowAction,
   type WorkflowAction,
 } from './action.executor'
-import type { StatusTrigger } from './status-trigger'
-import type { DispatchProgress } from './workflow-dispatch-progress'
-import { incidentChangeKey } from '@/lib/server/events/status-change'
-import { monitorRecovered } from '@/lib/server/domains/status/status.monitor-recovery'
-import { commitStatusEffect, publishCurrentUpdate } from './status-publication'
+import { WORKFLOW_EVENT_SOURCE, type StatusTrigger } from './status-trigger'
 import type { StatusFacts } from './status-dispatcher'
 
 /** The chat integrations a workflow's chat step can post to. */
@@ -119,10 +117,7 @@ export interface StatusActionContext {
   trigger: StatusTrigger
   facts: StatusFacts
   workflow: Pick<Workflow, 'id' | 'name'>
-  run: WorkflowRun
-  index: number
-  previousUpdateId?: string
-  progress?: DispatchProgress
+  runId: WorkflowRunId
   nodeId: string
   /** Defaults to the run's own authority. */
   actor?: Actor
@@ -139,8 +134,11 @@ function requirePublish(actor: Actor): void {
   }
 }
 
-/** Atomic effects include their checkpoint. Other actions return a short label. */
-export async function applyStatusAction(action: StatusRunAction, ctx: StatusActionContext) {
+/** Apply one step. Returns a short label of what happened; throws when the step failed. */
+export async function applyStatusAction(
+  action: StatusRunAction,
+  ctx: StatusActionContext
+): Promise<string> {
   const actor = ctx.actor ?? statusRunActor()
   switch (action.type) {
     case 'notify_team':
@@ -168,33 +166,31 @@ export async function applyStatusAction(action: StatusRunAction, ctx: StatusActi
       requirePublish(actor)
       const incidentId = ctx.facts.incident?.id ?? (await postedIncidentOf(ctx))
       if (!incidentId) throw new Error('The incident is not posted')
-      return publishCurrentUpdate(
-        ctx.run,
-        ctx.index,
-        ctx.trigger,
+      const { postIncidentUpdate } = await import('@/lib/server/domains/status/status.service')
+      await postIncidentUpdate(
         incidentId,
         {
           status: action.status,
           body: action.body,
-          // A workflow post draws on the existing unattended email cap.
+          // No person wrote it: its email draws on the daily automatic cap.
           notifySubscribers:
             action.notifySubscribers === false || !(await underUnattendedEmailCap())
               ? false
               : action.notifySubscribers,
         },
-        ctx.previousUpdateId,
-        ctx.progress
+        { principalId: null, via: WORKFLOW_EVENT_SOURCE }
       )
+      return 'update posted'
     }
     case 'send_webhook':
-      await deliverWorkflowWebhook(action.url, `workflow:${ctx.run.id}:${ctx.nodeId}`, {
+      await deliverWorkflowWebhook(action.url, `workflow:${ctx.runId}:${ctx.nodeId}`, {
         trigger: ctx.trigger.triggerType,
         monitors: ctx.facts.monitors,
         downtimeId: ctx.trigger.downtimeId,
         incidentId: ctx.facts.incident?.id ?? ctx.trigger.incidentId,
         impact: ctx.facts.impact,
         workflowId: ctx.workflow.id,
-        runId: ctx.run.id,
+        runId: ctx.runId,
         actionId: ctx.nodeId,
       })
       return 'webhook sent'
@@ -305,36 +301,8 @@ async function notifyTeam(principalIds: readonly string[], ctx: StatusActionCont
   const prefs = await batchGetNotificationPreferences(recipients)
   const allowed = filterByInAppPreference(notifications, prefs)
   if (allowed.length === 0) return 'no one to notify'
-  // The team inbox is separate from public subscriber notifications.
-  // Serialize overlapping rules for this change, then exclude only
-  // recipients who have already received it, including archived alerts.
-  const change = incidentChangeKey(ctx.trigger.event) ?? ctx.trigger.event.id
-  return commitStatusEffect(ctx.run, ctx.index, async (tx) => {
-    const lockKey = `workflow:team-alert:${change}`
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`)
-    if (await monitorRecovered(tx, ctx.trigger.event))
-      return { skipped: 'monitor_recovered:notify_team' }
-    const previous = await tx
-      .select({ id: inAppNotifications.principalId })
-      .from(inAppNotifications)
-      .where(
-        and(
-          inArray(inAppNotifications.principalId, recipients),
-          eq(inAppNotifications.type, allowed[0]!.type),
-          sql`${inAppNotifications.metadata}->>'workflowChange' = ${change}`
-        )
-      )
-    const delivered = new Set(previous.map((row) => row.id))
-    const fresh = allowed.filter((note) => !delivered.has(note.principalId))
-    await createNotificationsBatch(
-      fresh.map((note) => ({
-        ...note,
-        metadata: { ...note.metadata, workflowChange: change },
-      })),
-      tx
-    )
-    return fresh.length < allowed.length ? { skipped: 'already_notified' } : {}
-  })
+  await createNotificationsBatch(allowed)
+  return `notified ${allowed.length}`
 }
 
 async function postToChat(
@@ -353,23 +321,12 @@ async function postToChat(
     throw new Error('Only a chat integration can post to a channel')
   }
   const { queueHookSync } = await import('@/lib/server/integrations/sync/hooks')
-  return commitStatusEffect(ctx.run, ctx.index, async (tx) => {
-    if (await monitorRecovered(tx, ctx.trigger.event))
-      return { skipped: 'monitor_recovered:post_to_chat' }
-    const delivery = await queueHookSync(
-      {
-        hookType: integration.type,
-        event: ctx.trigger.event,
-        target: { channelId },
-        config: { integrationId },
-        authority: {
-          workflowId: ctx.workflow.id,
-          nodeId: ctx.nodeId,
-          ...(ctx.trigger.triggerType === 'status.monitor_down' ? { runId: ctx.run.id } : {}),
-        },
-      },
-      tx
-    )
-    return delivery?.duplicate ? { skipped: 'already_notified' } : {}
+  await queueHookSync({
+    hookType: integration.type,
+    event: ctx.trigger.event,
+    target: { channelId },
+    config: { integrationId },
+    authority: { workflowId: ctx.workflow.id, nodeId: ctx.nodeId },
   })
+  return 'queued to chat'
 }

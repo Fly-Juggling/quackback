@@ -121,7 +121,6 @@ export const messengerBasicsSchema = z
   .strict()
 export const modulesSchema = z
   .object({
-    changelog: z.boolean().optional(),
     supportInbox: z.boolean().optional(),
     supportTickets: z.boolean().optional(),
     helpCenter: z.boolean().optional(),

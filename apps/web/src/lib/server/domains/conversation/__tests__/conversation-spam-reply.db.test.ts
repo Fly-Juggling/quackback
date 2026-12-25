@@ -18,8 +18,7 @@ vi.mock('@/lib/server/db', async (importOriginal) => ({
   db: (await import('@/lib/server/__tests__/db-test-fixture')).testDb,
 }))
 
-vi.mock('../conversation.webhooks', async (original) => ({
-  ...(await original<typeof import('../conversation.webhooks')>()),
+vi.mock('../conversation.webhooks', () => ({
   emitConversationCreated: vi.fn(),
   emitMessageCreated: vi.fn(),
   emitMessageNoteCreated: vi.fn(),
@@ -56,15 +55,7 @@ vi.mock('../conversation.query', async (importOriginal) => ({
 }))
 
 import { createDbTestFixture, testDb } from '@/lib/server/__tests__/db-test-fixture'
-import {
-  conversations,
-  conversationMessages,
-  principal,
-  user,
-  eq,
-  events,
-  and,
-} from '@/lib/server/db'
+import { conversations, conversationMessages, principal, user, eq } from '@/lib/server/db'
 import {
   autoFileConversationAsSpam,
   endConversation,
@@ -73,14 +64,8 @@ import {
   setConversationStatus,
 } from '../conversation.service'
 import { sweepFiledSpamConversations } from '../conversation.spam-retention'
+import { emitMessageCreated } from '../conversation.webhooks'
 import { notifyVisitorMessage } from '../conversation.notify'
-
-function storedMessages(id: ConversationId) {
-  return testDb
-    .select({ id: events.id })
-    .from(events)
-    .where(and(eq(events.entityId, id), eq(events.type, 'message.created')))
-}
 
 const fixture = await createDbTestFixture({
   probe: async (db) => {
@@ -188,7 +173,7 @@ describe.skipIf(!fixture.available)('a new message on a conversation filed as sp
     // No team email/bell, and no message event: the event is what drives
     // workflow triggers, webhooks and the next-response SLA re-arm.
     expect(notifyVisitorMessage).not.toHaveBeenCalled()
-    expect(await storedMessages(id)).toHaveLength(0)
+    expect(emitMessageCreated).not.toHaveBeenCalled()
   })
 
   it('repeated customer messages cannot keep filed spam past the retention window', async () => {
@@ -214,7 +199,7 @@ describe.skipIf(!fixture.available)('a new message on a conversation filed as sp
     expect(stored?.status).toBe('open')
     expect(stored?.resolvedAt).toBeNull()
     expect(notifyVisitorMessage).toHaveBeenCalledTimes(1)
-    expect(await storedMessages(id)).toHaveLength(1)
+    expect(emitMessageCreated).toHaveBeenCalledTimes(1)
   })
 
   it('a teammate reply takes the conversation out of Spam, like Restore', async () => {

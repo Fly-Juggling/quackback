@@ -22,7 +22,7 @@ import {
   NOTE_MENTION_DESCRIPTION,
 } from './common'
 import { TICKET_TYPES, TICKET_PRIORITIES, TicketSchema, TicketMessageSchema } from './tickets'
-import { errorResponses, validationErrors } from './errors'
+import { errorResponses } from './errors'
 
 // Attachment ref accepted on a write: a stored file by id (upload it first
 // with POST /files, then attach the fileId it returns — url/name/contentType/
@@ -132,20 +132,7 @@ registerPath('/tickets', {
       content: { 'application/json': { schema: asSchema(CreateTicketBodySchema) } },
     },
     responses: {
-      ...errorResponses(),
-      404: {
-        description:
-          'An unknown or archived ticket type returns TICKET_TYPE_NOT_FOUND. Other missing resources return NOT_FOUND.',
-        content: {
-          'application/json': {
-            schema: NotFoundErrorSchema.extend({
-              error: NotFoundErrorSchema.shape.error.extend({
-                code: z.enum(['NOT_FOUND', 'TICKET_TYPE_NOT_FOUND']),
-              }),
-            }),
-          },
-        },
-      },
+      ...errorResponses(404),
       201: {
         description: 'Ticket created',
         content: {
@@ -153,8 +140,8 @@ registerPath('/tickets', {
         },
       },
       400: {
-        ...validationErrors('FILE_EXPIRED')[400],
-        description: 'Invalid request. For FILE_EXPIRED, upload the file again.',
+        description: 'Validation error, or the assignee is not a teammate',
+        content: { 'application/json': { schema: AssignValidationErrorSchema } },
       },
       401: {
         description: 'Unauthorized',
@@ -185,7 +172,6 @@ registerPath('/tickets/{ticketId}/reply', {
         },
       },
       ...writeErrorResponses,
-      ...validationErrors('FILE_EXPIRED'),
     },
   },
 })
@@ -213,7 +199,6 @@ registerPath('/tickets/{ticketId}/note', {
         },
       },
       ...writeErrorResponses,
-      ...validationErrors('FILE_EXPIRED'),
     },
   },
 })
@@ -247,7 +232,7 @@ registerPath('/tickets/{ticketId}/assign', {
     tags: ['Tickets'],
     summary: 'Assign a ticket',
     description:
-      'Assign a ticket to a teammate and/or a team. Pass null to clear a side. Choose an active teammate who can view assigned tickets. Other assignees are refused with 400 INVALID_ASSIGNEE.',
+      'Assign a ticket to a teammate and/or a team. Pass null to clear a side. An assignee who is not a teammate is refused with 400 INVALID_ASSIGNEE.',
     parameters: [ticketIdParam],
     requestBody: {
       required: true,
@@ -262,7 +247,7 @@ registerPath('/tickets/{ticketId}/assign', {
       },
       ...writeErrorResponses,
       400: {
-        description: 'Validation error, or the assignee cannot receive this assignment',
+        description: 'Validation error, or the assignee is not a teammate',
         content: { 'application/json': { schema: AssignValidationErrorSchema } },
       },
     },

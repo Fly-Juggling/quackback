@@ -11,7 +11,7 @@ const iso = (d: Date | null | undefined) => (d ? d.toISOString() : '')
 async function fetchBoards(offset: number, limit: number) {
   return db.query.boards.findMany({
     where: isNull(boards.deletedAt),
-    orderBy: [asc(boards.createdAt), asc(boards.id)],
+    orderBy: asc(boards.createdAt),
     offset,
     limit,
     columns: { id: true, slug: true, name: true, description: true, createdAt: true },
@@ -38,7 +38,7 @@ export const boardsExporter: EntityExporter<BoardRow> = {
 async function fetchStatuses(offset: number, limit: number) {
   return db.query.postStatuses.findMany({
     where: isNull(postStatuses.deletedAt),
-    orderBy: [asc(postStatuses.createdAt), asc(postStatuses.id)],
+    orderBy: asc(postStatuses.createdAt),
     offset,
     limit,
     columns: {
@@ -77,7 +77,7 @@ export const statusesExporter: EntityExporter<StatusRow> = {
 async function fetchTags(offset: number, limit: number) {
   return db.query.postTags.findMany({
     where: isNull(postTags.deletedAt),
-    orderBy: [asc(postTags.createdAt), asc(postTags.id)],
+    orderBy: asc(postTags.createdAt),
     offset,
     limit,
     columns: { id: true, name: true, color: true, description: true, isPublic: true },

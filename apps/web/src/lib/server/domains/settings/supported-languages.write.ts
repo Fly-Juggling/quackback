@@ -71,38 +71,15 @@ export function addSupportedLanguage(language: SupportedLocale): Promise<void> {
  */
 export async function saveGlossaryTerm(
   term: GlossaryTerm,
-  replaces?: string,
-  changedLanguages?: readonly SupportedLocale[]
-): Promise<'saved' | 'repeated' | 'missing'> {
-  let result: 'saved' | 'repeated' | 'missing' = 'saved'
+  replaces?: string
+): Promise<'saved' | 'repeated'> {
+  let result: 'saved' | 'repeated' = 'saved'
   await changeGlossary((terms) => {
-    // Check the original under the settings lock. An edit of a term that
-    // was removed or renamed must not turn into an addition.
-    const current =
-      replaces === undefined
-        ? undefined
-        : terms.find((t) => t.term.toLowerCase() === replaces.toLowerCase())
-    if (replaces !== undefined && !current) {
-      result = 'missing'
-      return undefined
-    }
     if (isTermTaken(terms, term, replaces)) {
       result = 'repeated'
       return terms
     }
-    // Apply only edits from this dialog to the latest values. Older tabs
-    // without a list of changed languages still send a full replacement.
-    let next = term
-    if (current && changedLanguages) {
-      const translations = { ...current.translations }
-      for (const language of changedLanguages) {
-        const value = term.translations[language]
-        if (value === undefined) delete translations[language]
-        else translations[language] = value
-      }
-      next = { term: term.term === replaces ? current.term : term.term, translations }
-    }
-    const glossary = withGlossaryTerm(terms, next, replaces)
+    const glossary = withGlossaryTerm(terms, term, replaces)
     if (glossary.length > Math.max(terms.length, MAX_GLOSSARY_TERMS)) {
       throw new ValidationError(
         'GLOSSARY_FULL',
@@ -118,9 +95,7 @@ export function removeGlossaryTerm(term: string): Promise<void> {
   return changeGlossary((terms) => withoutGlossaryTerm(terms, term))
 }
 
-function changeGlossary(
-  change: (terms: GlossaryTerm[]) => GlossaryTerm[] | undefined
-): Promise<void> {
+function changeGlossary(change: (terms: GlossaryTerm[]) => GlossaryTerm[]): Promise<void> {
   return updateLanguages((_, row) => ({
     glossary: change(glossaryTerms(parseHelpCenterConfig(row).autoTranslate)),
   }))
@@ -193,16 +168,8 @@ export function switchesForFirstLanguage(
   row: SettingsRecord,
   patch: LanguagesPatch
 ): LanguagesPatch {
-  return patch.extraLanguages?.length ? firstLanguageSwitches(row) : {}
-}
-
-/** Include these automatic changes when computing the languages revision. */
-export function firstLanguageSwitches(row: SettingsRecord): LanguagesPatch {
-  if (
-    supportedLanguagesOf(row).extra.length ||
-    Object.values(automaticTranslationsOf(row)).includes(true)
-  )
-    return {}
+  const isFirst = supportedLanguagesOf(row).extra.length === 0 && !!patch.extraLanguages?.length
+  if (!isFirst || Object.values(automaticTranslationsOf(row)).includes(true)) return {}
   const available = AUTOMATIC_TRANSLATION_KINDS.filter(
     (kind) => translationBlockedBy(kind, row.cloud ?? null) === null
   )

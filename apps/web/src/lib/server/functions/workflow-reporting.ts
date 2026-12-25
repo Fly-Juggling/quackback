@@ -78,7 +78,6 @@ export const workflowRunsFn = createServerFn({ method: 'GET' })
 
 export interface WorkflowRunEventRow {
   kind: string
-  winnerName?: string
   at: string
 }
 
@@ -88,5 +87,5 @@ export const workflowRunTimelineFn = createServerFn({ method: 'GET' })
   .handler(async ({ data }): Promise<WorkflowRunEventRow[]> => {
     await requireAuth({ permission: PERMISSIONS.ROUTING_MANAGE })
     const rows = await workflowRunTimeline(data.runId as WorkflowRunId)
-    return rows.map((r) => ({ ...r, at: r.at.toISOString() }))
+    return rows.map((r) => ({ kind: r.kind, at: r.at.toISOString() }))
   })

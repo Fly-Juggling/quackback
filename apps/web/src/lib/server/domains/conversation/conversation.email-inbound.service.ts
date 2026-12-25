@@ -41,7 +41,6 @@ import {
   ticketIdFromInboundAddress,
   isOwnInboundAddress,
   ownMessageIdDomains,
-  platformInboxAddress,
 } from './conversation.email-channel'
 import { currentMailSlug } from './conversation.mail-slug'
 import { loadTicketOr404 } from '@/lib/server/domains/tickets/ticket.service'
@@ -746,9 +745,7 @@ async function ingestColdInbound(
   } = {}
 ): Promise<IngestInboundResult> {
   const recipients = allRecipients(parsed)
-  const matched = await resolveChannelAccountByRecipient(
-    recipients.map(extractEmailAddress).filter((address): address is string => address !== null)
-  )
+  const matched = await resolveChannelAccountByRecipient(recipients)
   // A `sending` row is a From identity, not a front door, so mail addressed to
   // one is not cold inbound. The workspace's PLATFORM INBOX is a front door that
   // needs no row to exist, so it is asked next rather than instead — which is
@@ -911,9 +908,6 @@ async function ingestColdInbound(
     conversationId = await createEmailConversation({
       parsed,
       channelAccountId: channelAccount.id,
-      // The platform envelope admits forwarded mail even when an upstream
-      // server rewrites the original recipients. Never guess an alias from it.
-      inboundAddress: inboundRoute?.receivedAddress ?? platformInboxAddress(currentMailSlug()),
       principalId: resolution.principalId,
       unverified: resolution.unverified,
       // Any sender-auth failure, whether or not it filed the thread to Spam
@@ -1024,7 +1018,6 @@ async function ingestTestAliasMail(
   const conversationId = await createEmailConversation({
     parsed,
     channelAccountId: channelAccount.id,
-    inboundAddress: opts.inboundRoute?.receivedAddress ?? platformInboxAddress(currentMailSlug()),
     principalId: customer.id,
     unverified: false,
     content,

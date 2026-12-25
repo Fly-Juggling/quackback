@@ -282,7 +282,7 @@ Examples:
           // team — portal users should hit the public portal API.
           const roleDenied = requireTeamRole(auth)
           if (roleDenied) return roleDenied
-          return getPostDetails(args.id as PostId, auth)
+          return getPostDetails(args.id as PostId)
         }
         case 'changelog': {
           const denied = requireScope(auth, 'read:feedback')
@@ -552,10 +552,10 @@ function commentAuthors(comments: CommentTreeNode[], prefix: string): AuthorAt[]
   ])
 }
 
-async function getPostDetails(postId: PostId, auth: McpAuthContext): Promise<CallToolResult> {
+async function getPostDetails(postId: PostId): Promise<CallToolResult> {
   const [post, comments, mergedPosts] = await Promise.all([
     getPostWithDetails(postId),
-    getCommentsWithReplies(postId, auth.principalId, auth.permissions),
+    getCommentsWithReplies(postId),
     getMergedPosts(postId),
   ])
 

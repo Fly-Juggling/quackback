@@ -5,19 +5,7 @@
  * here — the settings fn layer gates on `sla.manage`. The clock math + lazy breach
  * evaluation that read these live in the Apply-SLA slice.
  */
-import { NotFoundError } from '@/lib/shared/errors'
-import {
-  db,
-  eq,
-  and,
-  isNull,
-  isNotNull,
-  desc,
-  slaPolicies,
-  type Database,
-  type Transaction,
-  type SlaPolicy,
-} from '@/lib/server/db'
+import { db, eq, and, isNull, desc, slaPolicies, type SlaPolicy } from '@/lib/server/db'
 import type { SlaPolicyId, OfficeHoursId } from '@quackback/ids'
 
 export interface SlaPolicyInput {
@@ -65,11 +53,8 @@ export async function listSlaPoliciesIncludingArchived(): Promise<SlaPolicy[]> {
   return db.select().from(slaPolicies).orderBy(desc(slaPolicies.createdAt))
 }
 
-export async function getSlaPolicy(
-  id: SlaPolicyId,
-  executor: Database | Transaction = db
-): Promise<SlaPolicy | null> {
-  const [row] = await executor
+export async function getSlaPolicy(id: SlaPolicyId): Promise<SlaPolicy | null> {
+  const [row] = await db
     .select()
     .from(slaPolicies)
     .where(and(eq(slaPolicies.id, id), isNull(slaPolicies.deletedAt)))
@@ -106,7 +91,6 @@ export async function updateSlaPolicy(
     })
     .where(and(eq(slaPolicies.id, id), isNull(slaPolicies.deletedAt)))
     .returning()
-  if (!row) throw new NotFoundError('SLA_POLICY_NOT_FOUND', 'Active SLA policy not found')
   return row
 }
 
@@ -114,20 +98,16 @@ export async function updateSlaPolicy(
  *  history is preserved (a hard delete would be blocked once applied). */
 export async function softDeleteSlaPolicy(id: SlaPolicyId): Promise<void> {
   const now = new Date()
-  const [archived] = await db
+  await db
     .update(slaPolicies)
     .set({ deletedAt: now, updatedAt: now })
     .where(and(eq(slaPolicies.id, id), isNull(slaPolicies.deletedAt)))
-    .returning({ id: slaPolicies.id })
-  if (!archived) throw new NotFoundError('SLA_POLICY_NOT_FOUND', 'Active SLA policy not found')
 }
 
 /** Un-archive: clears deletedAt so the policy can be applied again. */
 export async function restoreSlaPolicy(id: SlaPolicyId): Promise<void> {
-  const [restored] = await db
+  await db
     .update(slaPolicies)
     .set({ deletedAt: null, updatedAt: new Date() })
-    .where(and(eq(slaPolicies.id, id), isNotNull(slaPolicies.deletedAt)))
-    .returning({ id: slaPolicies.id })
-  if (!restored) throw new NotFoundError('SLA_POLICY_NOT_FOUND', 'Archived SLA policy not found')
+    .where(eq(slaPolicies.id, id))
 }

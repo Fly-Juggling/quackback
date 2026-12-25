@@ -10,6 +10,7 @@ import {
   fetchPublicRoadmaps,
   fetchPublicRoadmapPosts,
   fetchPortalData,
+  fetchBoardCapabilitiesFn,
 } from '@/lib/server/functions/portal'
 
 /**
@@ -28,6 +29,7 @@ import {
 export const VIEWER_SCOPED_PORTAL_QUERY_KEYS: readonly (readonly string[])[] = [
   ['portal', 'tags'],
   ['portal', 'boards'],
+  ['portal', 'boardCapabilities'],
   ['portal', 'data'],
   ['portal', 'posts'],
   ['portal', 'post'],
@@ -132,6 +134,14 @@ export const portalQueries = {
     queryOptions({
       queryKey: ['portal', 'boards'],
       queryFn: () => fetchPublicBoards(),
+    }),
+
+  /** What the viewer may do on each board they can see (vote, submit). */
+  boardCapabilities: () =>
+    queryOptions({
+      queryKey: ['portal', 'boardCapabilities'],
+      queryFn: () => fetchBoardCapabilitiesFn(),
+      staleTime: 60 * 1000, // 1 minute
     }),
 
   /**

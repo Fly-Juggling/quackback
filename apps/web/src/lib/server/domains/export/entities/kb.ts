@@ -10,7 +10,7 @@ const iso = (d: Date | null | undefined) => (d ? d.toISOString() : '')
 async function fetchArticles(offset: number, limit: number) {
   return db.query.helpCenterArticles.findMany({
     where: isNull(helpCenterArticles.deletedAt),
-    orderBy: [asc(helpCenterArticles.createdAt), asc(helpCenterArticles.id)],
+    orderBy: asc(helpCenterArticles.createdAt),
     offset,
     limit,
     columns: {

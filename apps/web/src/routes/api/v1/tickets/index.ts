@@ -21,8 +21,8 @@ import {
 } from './-validation'
 import type { TicketType, TicketStatusCategory, TicketStage } from '@/lib/server/db'
 import type { TicketSort } from '@/lib/server/domains/tickets/ticket.types'
-import type { PrincipalId, CompanyId, TicketId, TicketTypeId } from '@quackback/ids'
-import { parseLimit, parseListCursor, readJsonBody } from '@/lib/server/domains/api/request'
+import type { PrincipalId, CompanyId, TicketTypeId } from '@quackback/ids'
+import { parseLimit, readJsonBody } from '@/lib/server/domains/api/request'
 
 const createTicketSchema = z.object({
   // Optional since Phase 4: derivable from ticketTypeId (a mismatched explicit
@@ -49,7 +49,6 @@ export const Route = createFileRoute('/api/v1/tickets/')({
 
           const url = new URL(request.url)
           const limit = parseLimit(url)
-          const { cursor, strictCursor } = parseListCursor<TicketId>(url, 'ticket')
           const type = (url.searchParams.get('type') as TicketType | null) ?? undefined
           // The Phase 4 registry-type filter — the TypeID check keeps a junk
           // value out of the uuid-backed query (mirrors listTicketsFn).
@@ -72,7 +71,9 @@ export const Route = createFileRoute('/api/v1/tickets/')({
           const actor = serviceActorFromApiAuth(auth)
 
           const { listTickets } = await import('@/lib/server/domains/tickets/ticket.service')
-          const { tickets, hasMore } = await listTickets(
+          // The wire contract stays a bare array (no cursor param exposed here
+          // yet); `hasMore` is dropped, mirroring the admin ticket list fn.
+          const { tickets } = await listTickets(
             {
               type,
               ticketTypeId,
@@ -82,15 +83,11 @@ export const Route = createFileRoute('/api/v1/tickets/')({
               companyId,
               sort,
               limit,
-              cursor,
-              strictCursor,
             },
             actor
           )
 
-          return successResponse(tickets.map(serializeTicket), {
-            pagination: { hasMore, cursor: hasMore ? tickets.at(-1)!.id : null },
-          })
+          return successResponse(tickets.map(serializeTicket))
         } catch (error) {
           return handleDomainError(error)
         }

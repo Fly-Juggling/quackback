@@ -45,12 +45,11 @@ export async function resolveGrantableKeyRole(
 ): Promise<WorkspaceKeyRole> {
   const exec = options.executor ?? db
   const { loadRole } = await import('@/lib/server/domains/roles/role.service')
-  const { assertCanGrantTeamRole, assertPresetGrant, assertGrantableRole } =
+  const { assertCanGrantTeamRole, assertGrantableRole } =
     await import('@/lib/server/domains/roles/role.grants')
   const role = await loadRole(roleId, exec)
   if (role.key === SYSTEM_ROLES.OWNER) {
     assertCanGrantTeamRole('admin', granter.role)
-    assertPresetGrant('admin', granter.permissions)
     return { legacyRole: 'admin', roleName: role.name }
   }
   const target = await assertGrantableRole(role.id, granter.permissions, exec)

@@ -1,5 +1,5 @@
 /* oxlint-disable max-lines -- notifyChangelogPublished builds the full email
-   body payload in the publication transaction */
+   body payload alongside the existing claim/release writes */
 /**
  * Changelog Service - Core CRUD operations
  *
@@ -24,13 +24,12 @@ import {
   isNotNull,
   lte,
   inArray,
-  sql,
   type Transaction,
 } from '@/lib/server/db'
 import type { ChangelogId, PrincipalId, PostId } from '@quackback/ids'
-import { ConflictError, NotFoundError, ValidationError } from '@/lib/shared/errors'
+import { NotFoundError, ValidationError } from '@/lib/shared/errors'
 import { markdownToTiptapJson, projectContentJsonToMarkdown } from '@/lib/server/markdown-tiptap'
-import { discardRehostedImages, rehostExternalImages } from '@/lib/server/content/rehost-images'
+import { rehostExternalImages } from '@/lib/server/content/rehost-images'
 import { promoteInlineFiles } from '@/lib/server/domains/files/files.inline'
 import { contentJsonForClient } from '@/lib/server/content/storage-read-urls'
 import { resignStoredAssetUrl } from '@/lib/server/storage/s3'
@@ -46,8 +45,6 @@ import { embedChangelogEntryOnPublish } from './changelog-embedding.service'
 import { queueChangelogDrafts } from './changelog-upkeep'
 import { logger } from '@/lib/server/logger'
 import { nextTextRevision } from '@/lib/server/translation/text-revision'
-import { createHash } from 'node:crypto'
-import { kvGet, kvSetNx } from '@/lib/server/kv/pg-kv'
 import { getMainLanguage } from '@/lib/server/domains/settings/settings.service'
 
 import { isSameDay } from 'date-fns'
@@ -78,37 +75,6 @@ export async function createChangelog(
   input: CreateChangelogInput,
   author: { principalId: PrincipalId; name: string }
 ): Promise<ChangelogEntryWithDetails> {
-  if (!input.attemptId) return saveNewEntry(input, author)
-
-  // Re-read the entry before processing any staged uploads. A successful
-  // save can consume the originals before the browser receives its answer.
-  // The author stays outside the digest: it is an id, not a secret.
-  const digest = createHash('sha256').update(JSON.stringify(input)).digest('hex')
-  const key = `changelog:create:${author.principalId}:${digest}`
-  const previous = await kvGet<ChangelogId>(key)
-  if (previous) return getChangelogById(previous)
-
-  // Two overlapping requests can both miss the read. Claim the attempt in
-  // the entry transaction. Losing the race rolls back the second insert and
-  // lets promoted.run discard its copies before we return the winning row.
-  const duplicate = new Error('Changelog entry already created')
-  try {
-    return await saveNewEntry(input, author, async (tx, id) => {
-      if (!(await kvSetNx(key, id, 24 * 60 * 60, { executor: tx }))) throw duplicate
-    })
-  } catch (error) {
-    if (error !== duplicate) throw error
-    const saved = await kvGet<ChangelogId>(key)
-    if (!saved) throw error
-    return getChangelogById(saved)
-  }
-}
-
-async function saveNewEntry(
-  input: CreateChangelogInput,
-  author: { principalId: PrincipalId; name: string },
-  claim?: (tx: Transaction, id: ChangelogId) => Promise<void>
-): Promise<ChangelogEntryWithDetails> {
   // Validate input
   const title = input.title?.trim()
   const markdown = input.content?.trim() ?? ''
@@ -130,7 +96,6 @@ async function saveNewEntry(
 
   // Determine publishedAt based on publish state
   const publishedAt = getPublishedAtFromState(input.publishState)
-  const notify = input.notify ?? true
 
   if (input.displayDate != null) {
     if (input.publishState.type !== 'published') {
@@ -157,12 +122,10 @@ async function saveNewEntry(
     }
   )
   // The rest of the write runs inside: its failure deletes the copies made.
-  const uploadedKeys: string[] = []
-  const saving = promoted.run(async (parsedContentJson) => {
+  const entry = await promoted.run(async (parsedContentJson) => {
     const contentJson = await rehostExternalImages(parsedContentJson, {
       contentType: 'changelog',
       principalId: author.principalId,
-      uploadedKeys,
     })
 
     // The language the entry is written in, read before the transaction: a
@@ -183,7 +146,6 @@ async function saveNewEntry(
           principalId: author.principalId,
           locale,
           publishedAt,
-          notifyOnPublish: notify,
           ...(displayDate != null && { displayDate }),
           ...(input.featuredImageUrl != null && { featuredImageUrl: input.featuredImageUrl }),
           ...(input.segmentIds != null && { segmentIds: input.segmentIds }),
@@ -191,28 +153,23 @@ async function saveNewEntry(
         })
         .returning()
 
-      if (claim) await claim(tx, created.id)
       if (input.linkedPostIds && input.linkedPostIds.length > 0) {
         await linkPostsToChangelog(tx, created.id, input.linkedPostIds)
       }
       if (input.categoryIds && input.categoryIds.length > 0) {
         await setEntryCategories(created.id, input.categoryIds, tx)
       }
-      // COMMIT may succeed even if its reply is lost. Keep those images.
-      uploadedKeys.length = 0
       return created
     })
   })
-  const entry = await saving.catch(async (error) => {
-    if (uploadedKeys.length) await discardRehostedImages(uploadedKeys)
-    throw error
-  })
 
-  // Keep the payload flag for older workers during an upgrade. Current workers
-  // use the committed choice on the entry, even if this job never arrives.
+  // Dispatch event or schedule delayed job based on publish state. `notify`
+  // defaults true; false stamps notifiedAt without dispatching (see
+  // notifyChangelogPublished).
+  const notify = input.notify ?? true
   const actor = buildEventActor({ principalId: author.principalId })
   if (input.publishState.type === 'published') {
-    notifyChangelogPublished(entry.id, actor).catch((err) =>
+    notifyChangelogPublished(entry.id, actor, notify).catch((err) =>
       log.error({ err }, 'failed to dispatch changelog published event')
     )
   } else if (input.publishState.type === 'scheduled' && publishedAt) {
@@ -290,7 +247,7 @@ export async function updateChangelog(
     }
   )
   // The rest of the write runs inside: its failure deletes the copies made.
-  const notifiedAt = await promoted.run(async (parsed) => {
+  await promoted.run(async (parsed) => {
     if (bodySent) {
       const contentJson = await rehostExternalImages(parsed!, {
         contentType: 'changelog',
@@ -337,12 +294,6 @@ export async function updateChangelog(
     if (input.publishState !== undefined) {
       updateData.publishedAt = nextPublishedAt
     }
-    if (input.notify !== undefined) {
-      // A concurrent publisher may have claimed it since the editor loaded.
-      // Preserve the choice that actually governed that first publication.
-      updateData.notifyOnPublish = sql`CASE WHEN ${changelogEntries.notifiedAt} IS NULL
-        THEN ${input.notify} ELSE ${changelogEntries.notifyOnPublish} END`
-    }
 
     // featuredImageUrl: undefined leaves it, null clears it, a string replaces it.
     if (input.featuredImageUrl !== undefined) {
@@ -362,35 +313,8 @@ export async function updateChangelog(
 
     // The entry, its links and its labels change together: replacing the links
     // never leaves an entry with its old links deleted and the new ones unsaved.
-    return db.transaction(async (tx) => {
-      // Compare in the write itself. A concurrent save or claim may have
-      // changed who will be notified since the editor opened the entry.
-      const expected = input.expectedNotify
-      const update = tx
-        .update(changelogEntries)
-        .set(updateData)
-        .where(
-          and(
-            eq(changelogEntries.id, id),
-            expected === undefined
-              ? undefined
-              : and(
-                  isNull(changelogEntries.notifiedAt),
-                  expected === null
-                    ? isNull(changelogEntries.notifyOnPublish)
-                    : eq(changelogEntries.notifyOnPublish, expected)
-                )
-          )
-        )
-      // Use the claim on the row we wrote. A scheduled publication can
-      // finish while we prepare an edit.
-      const [saved] = await update.returning({ notifiedAt: changelogEntries.notifiedAt })
-      if (expected !== undefined && !saved) {
-        throw new ConflictError(
-          'CHANGELOG_NOTIFICATION_CHANGED',
-          'Notification settings changed in another session. Review them before saving.'
-        )
-      }
+    await db.transaction(async (tx) => {
+      await tx.update(changelogEntries).set(updateData).where(eq(changelogEntries.id, id))
 
       // Linked posts and labels are replaced in full when provided.
       if (input.linkedPostIds !== undefined) {
@@ -402,21 +326,11 @@ export async function updateChangelog(
       if (input.categoryIds !== undefined) {
         await setEntryCategories(id, input.categoryIds, tx)
       }
-      return saved?.notifiedAt
     })
   })
 
-  const now = new Date()
-  // An explicit decision can also release a live entry on hold. Check the
-  // current row in the claim without rewriting its date or cancelling a job
-  // another editor may have scheduled in the meantime.
-  const wasLive = existing.publishedAt !== null && existing.publishedAt <= now
-  const reviewingLive =
-    input.publishState === undefined &&
-    input.expectedNotify === null &&
-    input.notify !== undefined &&
-    wasLive
-  if (input.publishState !== undefined || reviewingLive) {
+  // Handle event dispatch / scheduling when publish state changes
+  if (input.publishState !== undefined) {
     const jobId = `changelog-publish--${id}`
     // The person publishing now, when known, so they are not told about their
     // own announcement; otherwise the entry's author.
@@ -424,28 +338,25 @@ export async function updateChangelog(
     const actor = actorPrincipalId
       ? buildEventActor({ principalId: actorPrincipalId })
       : { type: 'service' as const, displayName: 'system' }
+    const notify = input.notify ?? true
 
-    if (!input.publishState || input.publishState.type === 'published') {
+    if (input.publishState.type === 'published') {
       // Cancel any pending scheduled job, then announce. The helper's atomic
       // claim makes this a no-op if the entry was already announced.
-      if (input.publishState) cancelScheduledDispatch(jobId).catch(() => {})
-      notifyChangelogPublished(id, actor).catch((err) =>
+      cancelScheduledDispatch(jobId).catch(() => {})
+      notifyChangelogPublished(id, actor, notify).catch((err) =>
         log.error({ err }, 'failed to dispatch changelog published event')
       )
     } else if (input.publishState.type === 'scheduled') {
       const newPublishedAt = getPublishedAtFromState(input.publishState)
       if (newPublishedAt) {
-        const delayMs = newPublishedAt.getTime() - now.getTime()
+        const delayMs = newPublishedAt.getTime() - Date.now()
         if (delayMs > 0) {
           scheduleDispatch({
             jobId,
             handler: '__changelog_publish__',
             delayMs,
-            payload: {
-              changelogId: id,
-              principalId: actorPrincipalId,
-              notify: input.notify ?? existing.notifyOnPublish ?? false,
-            },
+            payload: { changelogId: id, principalId: actorPrincipalId, notify },
             actor,
           }).catch((err) => log.error({ err }, 'failed to schedule changelog publish job'))
         }
@@ -457,29 +368,20 @@ export async function updateChangelog(
 
   // Re-embed on a content/title edit. The publish-transition
   // paths above already re-embed via `notifyChangelogPublished`; this covers an
-  // entry only on its first announcement, even for a silent publication.
-  // A live edit can send 'published' or, if the editor was open when the
-  // entry went live, the original schedule. No new job will run for a past date.
-  const textSent =
+  // edit to an ALREADY-published entry whose `publishState` didn't change (that
+  // helper isn't called then). The embed service no-ops for drafts/scheduled
+  // entries, so an unpublished edit stays unembedded. Fire-and-forget.
+  const contentChanged =
     input.contentJson !== undefined || input.content !== undefined || input.title !== undefined
+  if (contentChanged && input.publishState === undefined) {
+    void embedChangelogEntryOnPublish(id)
+  }
+  // New text, or going live (again: `notifyChangelogPublished` covers only the
+  // first time). Any other save only tries again the drafts that failed.
+  const wasLive = existing.publishedAt !== null && existing.publishedAt <= new Date()
   const newText =
     (updateData.title ?? existing.title) !== existing.title ||
     (updateData.content ?? existing.content) !== existing.content
-  const republished =
-    notifiedAt != null &&
-    (input.publishState?.type === 'published' ||
-      (input.publishState?.type === 'scheduled' && input.publishState.publishAt <= now))
-  // Older publications have no stored choice. A claimed row still needs
-  // fresh search content. An unclaimed hold waits for the editor's decision.
-  const awaitingChoice = notifiedAt == null && existing.notifyOnPublish === null
-  if (
-    (input.publishState === undefined && textSent && !awaitingChoice) ||
-    (republished && (newText || !wasLive))
-  ) {
-    void embedChangelogEntryOnPublish(id)
-  }
-
-  // For an unchanged live entry, retry only the translations that failed.
   void queueChangelogDrafts(id, { onlyFailed: wasLive && !newText })
 
   return getChangelogById(id)
@@ -604,8 +506,6 @@ export async function getChangelogById(id: ChangelogId): Promise<ChangelogEntryW
       : entry.featuredImageUrl,
     segmentIds: (entry.segmentIds ?? []) as ChangelogEntryWithDetails['segmentIds'],
     announceOnLauncher: entry.announceOnLauncher,
-    notifyOnPublish: entry.notifyOnPublish,
-    notificationClaimed: entry.notifiedAt !== null,
     locale: entry.locale,
     createdAt: entry.createdAt,
     updatedAt: entry.updatedAt,
@@ -631,9 +531,6 @@ export async function getChangelogById(id: ChangelogId): Promise<ChangelogEntryW
 function liveUnnotifiedConditions(now: Date) {
   return [
     isNull(changelogEntries.notifiedAt),
-    // Unresolved legacy schedules are public when due but need an explicit
-    // choice before either path can announce them. Exclude them before LIMIT.
-    isNotNull(changelogEntries.notifyOnPublish),
     isNotNull(changelogEntries.publishedAt),
     lte(changelogEntries.publishedAt, now),
     isNull(changelogEntries.deletedAt),
@@ -646,61 +543,73 @@ function liveUnnotifiedConditions(now: Date) {
  * Atomically claims the entry by flipping `notifiedAt` from null, and only
  * for an entry that is actually live (published, not future-dated, not
  * soft-deleted). Only the caller whose UPDATE matched a row dispatches, so
- * concurrent publish paths and the reconciler never double-notify. A failed
- * outbox write rolls back the claim before waiting edits see the row.
+ * concurrent publish paths and the reconciler never double-notify. If the
+ * dispatch fails the claim is released so the reconciler retries later.
  *
- * Read the choice from UPDATE ... RETURNING. A quiet entry still takes the
- * claim and queues indexing and translations. A stale job cannot override a
- * later change, and recovery sees exactly the same choice as the job.
+ * `notify=false` (the publish-time "Send email to subscribers" checkbox,
+ * unchecked) still performs the atomic claim — so the entry is marked
+ * announced and the reconciler leaves it alone forever — but skips the
+ * actual dispatch. This preserves the idempotence invariant: an entry is
+ * claimed at most once, dispatched or not.
  *
- * Only a dispatched event counts as an announcement. Both successful
- * outcomes finish the publication. A skipped or failed attempt returns null.
+ * Returns true when this call claimed the entry (dispatched or silently
+ * claimed), false when another caller had already claimed it.
  */
 export async function notifyChangelogPublished(
   id: ChangelogId,
-  actor: EventActor
-): Promise<'announced' | 'quiet' | null> {
-  let outcome: 'announced' | 'quiet' | null
+  actor: EventActor,
+  notify: boolean = true
+): Promise<boolean> {
+  const now = new Date()
+  const [claimed] = await db
+    .update(changelogEntries)
+    .set({ notifiedAt: now })
+    .where(and(eq(changelogEntries.id, id), ...liveUnnotifiedConditions(now)))
+    .returning()
+
+  if (!claimed) return false
+
+  // Embed the just-published entry for Quackback AI grounding.
+  // Fire-and-forget + best-effort (the service swallows its own errors), off
+  // the exact publish moment: this helper is the single funnel every publish
+  // path (create, update-to-published, scheduled job, reconciler) reaches, so
+  // one call here covers them all. Independent of `notify` — the entry is now
+  // public knowledge whether or not subscribers were emailed.
+  void embedChangelogEntryOnPublish(id)
+  void queueChangelogDrafts(id)
+
+  if (!notify) return true
+
   try {
-    outcome = await db.transaction(async (tx) => {
-      const now = new Date()
-      const [claimed] = await tx
-        .update(changelogEntries)
-        .set({ notifiedAt: now })
-        .where(and(eq(changelogEntries.id, id), ...liveUnnotifiedConditions(now)))
-        .returning()
-
-      if (!claimed) return null
-      if (!claimed.notifyOnPublish) return 'quiet' as const
-
-      const linkedPosts = await tx.query.changelogEntryPosts.findMany({
-        where: eq(changelogEntryPosts.changelogEntryId, id),
-        columns: { postId: true },
-      })
-      await dispatchChangelogPublished(
-        actor,
-        {
-          id: claimed.id,
-          title: claimed.title,
-          contentPreview: claimed.content.slice(0, 200),
-          contentHtml: changelogBodyHtml(claimed.content, claimed.contentJson),
-          publishedAt: claimed.publishedAt!,
-          linkedPostCount: linkedPosts.length,
-        },
-        tx
-      )
-      return 'announced' as const
+    const linkedPosts = await db.query.changelogEntryPosts.findMany({
+      where: eq(changelogEntryPosts.changelogEntryId, id),
+      columns: { postId: true },
     })
+    // rethrow so an enqueue failure reaches the catch below; dispatch is
+    // otherwise best-effort and would swallow it.
+    await dispatchChangelogPublished(
+      actor,
+      {
+        id: claimed.id,
+        title: claimed.title,
+        contentPreview: claimed.content.slice(0, 200),
+        contentHtml: changelogBodyHtml(claimed.content, claimed.contentJson),
+        publishedAt: claimed.publishedAt!,
+        linkedPostCount: linkedPosts.length,
+      },
+      { rethrow: true }
+    )
+    return true
   } catch (err) {
+    // Release the claim so the reconciler retries; nothing went out.
+    await db
+      .update(changelogEntries)
+      .set({ notifiedAt: null })
+      .where(eq(changelogEntries.id, id))
+      .catch(() => {})
     log.error({ err, changelog_id: id }, 'failed to dispatch changelog published event')
-    return null
+    return false
   }
-  // Keep indexing and translation outside the lock, including for quiet entries.
-  if (outcome) {
-    void embedChangelogEntryOnPublish(id)
-    void queueChangelogDrafts(id)
-  }
-  return outcome
 }
 
 /**
@@ -725,7 +634,7 @@ export async function reconcileChangelogNotifications(): Promise<number> {
     const actor = entry.principalId
       ? buildEventActor({ principalId: entry.principalId })
       : { type: 'service' as const, displayName: 'scheduler' }
-    if ((await notifyChangelogPublished(entry.id, actor)) === 'announced') notified++
+    if (await notifyChangelogPublished(entry.id, actor)) notified++
   }
   return notified
 }

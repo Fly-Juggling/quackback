@@ -1,4 +1,3 @@
-import { countInboundAddressSlots } from '../channel-accounts/inbound-addresses'
 import { TierLimitError } from '../../errors/tier-limit-error'
 import { getAiBudgetStatus } from '../ai/ai-budget'
 import { aiAllowance, type AiCreditsState } from '@/lib/shared/billing/ai-credits'
@@ -11,7 +10,16 @@ import {
   monitorIntervalWithinPlan,
   statusMonitorLimitError,
 } from './status-monitor-limits'
-import { db, emailSendingDomains, sql, statusComponents } from '@/lib/server/db'
+import {
+  and,
+  channelAccounts,
+  db,
+  emailSendingDomains,
+  eq,
+  isNull,
+  sql,
+  statusComponents,
+} from '@/lib/server/db'
 
 interface EnforceCountLimitArgs {
   /** Null = unlimited. */
@@ -174,7 +182,19 @@ export async function enforceInboundEmailAddressLimit(
     limit,
     name: 'maxInboundEmailAddresses',
     friendly: 'inbound email addresses',
-    currentCount: () => countInboundAddressSlots(exec),
+    currentCount: async () => {
+      const [row] = await exec
+        .select({ count: sql<number>`count(*)::int` })
+        .from(channelAccounts)
+        .where(
+          and(
+            eq(channelAccounts.role, 'inbound'),
+            eq(channelAccounts.channel, 'email'),
+            isNull(channelAccounts.deletedAt)
+          )
+        )
+      return row?.count ?? 0
+    },
   })
 }
 

@@ -264,8 +264,7 @@ describe('end_conversation', () => {
     expect(mockSetConversationStatus).toHaveBeenCalledWith(
       'conversation_1',
       'closed',
-      expect.objectContaining({ principalType: 'service' }),
-      { assistantResolution: true }
+      expect.objectContaining({ principalType: 'service' })
     )
     expect(out).toEqual({ closed: true })
   })

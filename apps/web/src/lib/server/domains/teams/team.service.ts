@@ -301,8 +301,7 @@ export async function addPrincipalToDefaultTeam(
 /** Persist the round-robin rotation cursor after picking a member. */
 export async function setRoundRobinCursor(
   teamId: TeamId,
-  principalId: PrincipalId | null,
-  tx: Transaction
+  principalId: PrincipalId | null
 ): Promise<void> {
-  await tx.update(teams).set({ rrCursorPrincipalId: principalId }).where(eq(teams.id, teamId))
+  await db.update(teams).set({ rrCursorPrincipalId: principalId }).where(eq(teams.id, teamId))
 }

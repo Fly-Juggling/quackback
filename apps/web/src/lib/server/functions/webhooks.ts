@@ -136,23 +136,19 @@ export const updateWebhookFn = createServerFn({ method: 'POST' })
 
     const { assertCanUpdateWebhookEvents } =
       await import('@/lib/server/domains/webhooks/webhook-event-access')
-    const checked = await assertCanUpdateWebhookEvents(
+    await assertCanUpdateWebhookEvents(
       data.webhookId as WebhookId,
       { url: data.url, events: data.events },
       { scopes: null, permissions: auth.permissions }
     )
 
     const { updateWebhook } = await import('@/lib/server/domains/webhooks/webhook.service')
-    const webhook = await updateWebhook(
-      data.webhookId as WebhookId,
-      {
-        url: data.url,
-        events: data.events,
-        boardIds: data.boardIds,
-        status: data.status,
-      },
-      checked
-    )
+    const webhook = await updateWebhook(data.webhookId as WebhookId, {
+      url: data.url,
+      events: data.events,
+      boardIds: data.boardIds,
+      status: data.status,
+    })
 
     const { recordAdminChange } = await import('@/lib/server/audit/admin-change')
     await recordAdminChange(auth, {

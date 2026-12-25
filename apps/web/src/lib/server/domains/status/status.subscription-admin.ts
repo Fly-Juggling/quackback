@@ -20,8 +20,7 @@ import {
   principal,
   user,
 } from '@/lib/server/db'
-import { earlierRows } from '@/lib/server/pagination'
-import { isTypeId, type StatusComponentId, type StatusIncidentSubscriptionId } from '@quackback/ids'
+import { isTypeId, type StatusComponentId, type StatusSubscriptionId } from '@quackback/ids'
 import { realEmail } from '@/lib/shared/anonymous-email'
 import { ENDED_INCIDENT_STATUSES } from './status.subscription'
 import type {
@@ -40,8 +39,18 @@ export async function listStatusSubscriptions(params: {
   const { cursor, limit = 20, search } = params
   const conditions = []
 
+  // Keyset on (created_at, id): one import inserts every row in one
+  // transaction, so they share a created_at, and paging on created_at alone
+  // skipped the rest of them after the first page. Compared in SQL, at the
+  // column's own (microsecond) precision, which a JS Date would round off.
   if (cursor && isTypeId(cursor, 'status_sub')) {
-    conditions.push(await earlierRows(statusSubscriptions, cursor))
+    const cursorRow = db
+      .select({ createdAt: statusSubscriptions.createdAt, id: statusSubscriptions.id })
+      .from(statusSubscriptions)
+      .where(eq(statusSubscriptions.id, cursor as StatusSubscriptionId))
+    conditions.push(
+      sql`(${statusSubscriptions.createdAt}, ${statusSubscriptions.id}) < (${cursorRow})`
+    )
   }
 
   const term = search?.trim()
@@ -105,13 +114,9 @@ function subscriberEmail(r: { email: string | null; contactEmail: string | null 
 }
 
 export async function getStatusSubscriptionCounts(): Promise<StatusSubscriptionCounts> {
-  const [counts] = await db
-    .select({
-      total: sql<number>`count(*)::int`,
-      active: sql<number>`count(*) FILTER (WHERE ${statusSubscriptions.unsubscribedAt} IS NULL)::int`,
-    })
-    .from(statusSubscriptions)
-  const { total, active } = counts ?? { total: 0, active: 0 }
+  const rows = await db.query.statusSubscriptions.findMany({ columns: { unsubscribedAt: true } })
+  const total = rows.length
+  const active = rows.filter((r) => r.unsubscribedAt === null).length
   return { total, active, unsubscribed: total - active }
 }
 
@@ -148,7 +153,7 @@ export async function listAllStatusSubscribersForExport(): Promise<StatusSubscri
     .innerJoin(principal, eq(statusIncidentSubscriptions.principalId, principal.id))
     .innerJoin(statusIncidents, eq(statusIncidentSubscriptions.incidentId, statusIncidents.id))
     .leftJoin(user, eq(principal.userId, user.id))
-    .orderBy(desc(statusIncidentSubscriptions.createdAt), desc(statusIncidentSubscriptions.id))
+    .orderBy(desc(statusIncidentSubscriptions.createdAt))
 
   return [
     ...rows.map((r) => ({
@@ -178,8 +183,7 @@ export async function listAllStatusSubscribersForExport(): Promise<StatusSubscri
  *  followers list. Ended incidents' follows take no slot and get no more
  *  emails, so they are left out. */
 export async function listOpenIncidentFollows(
-  limit = 200,
-  cursor?: StatusIncidentSubscriptionId
+  limit = 200
 ): Promise<StatusIncidentFollowAdminRow[]> {
   const rows = await db
     .select({
@@ -199,13 +203,12 @@ export async function listOpenIncidentFollows(
     .leftJoin(user, eq(principal.userId, user.id))
     .where(
       and(
-        await earlierRows(statusIncidentSubscriptions, cursor),
         isNull(statusIncidentSubscriptions.unsubscribedAt),
         isNull(statusIncidents.deletedAt),
         notInArray(statusIncidents.status, [...ENDED_INCIDENT_STATUSES])
       )
     )
-    .orderBy(desc(statusIncidentSubscriptions.createdAt), desc(statusIncidentSubscriptions.id))
+    .orderBy(desc(statusIncidentSubscriptions.createdAt))
     .limit(limit)
   return rows.map((r) => ({
     id: r.id,

@@ -110,7 +110,6 @@ export function ChangelogListPublic() {
                 content={entry.content}
                 contentJson={entry.contentJson}
                 publishedAt={entry.publishedAt}
-                dateOnly={entry.dateOnly}
                 linkedPosts={entry.linkedPosts}
                 categories={entry.categories}
                 locale={entry.locale}

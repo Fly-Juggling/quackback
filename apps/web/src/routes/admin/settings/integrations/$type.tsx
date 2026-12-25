@@ -1,13 +1,10 @@
-import { useCallback, useState } from 'react'
+import { useCallback } from 'react'
 import { createFileRoute, notFound } from '@tanstack/react-router'
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { adminQueries } from '@/lib/client/queries/admin'
 import { assertSettingsPageAccess } from '@/lib/shared/settings-page-access'
 import { IntegrationDetail } from '@/components/admin/settings/integrations/integration-detail'
-import {
-  createIntegrationSettings,
-  getIntegrationSettingsEntry,
-} from '@/components/admin/settings/integrations/integration-settings-registry'
+import { getIntegrationSettingsEntry } from '@/components/admin/settings/integrations/integration-settings-registry'
 import { seedAdminAreas } from '@/lib/shared/i18n'
 
 /** URL segments use hyphens (e.g. `azure-devops`); registry keys use the
@@ -67,8 +64,7 @@ export const Route = createFileRoute('/admin/settings/integrations/$type')({
 function IntegrationSettingsPage() {
   const { type: param } = Route.useParams()
   const type = toIntegrationType(param)
-  const [settings] = useState(createIntegrationSettings)
-  const entry = settings[type]
+  const entry = getIntegrationSettingsEntry(type)
   if (!entry) throw notFound()
 
   const { data } = useSuspenseQuery(adminQueries.integrationByType(type))

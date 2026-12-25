@@ -8,7 +8,6 @@
  * point-in-time transaction. manifest.json is written last because it carries
  * the per-entity counts gathered while streaming.
  */
-import { createHash } from 'node:crypto'
 import type { ExportRunId } from '@quackback/ids'
 import { uploadObject, deleteObject } from '@/lib/server/storage/s3'
 import { logger } from '@/lib/server/logger'
@@ -49,8 +48,10 @@ function buildEntityList(): EntityExporter[] {
   ]
 }
 
-/** Build the same downloadable archive for a worker or a local compatibility check. */
-export async function buildWorkspaceArchive(workspaceSlug: string) {
+export async function buildWorkspaceExport(
+  runId: ExportRunId,
+  workspaceSlug: string
+): Promise<WorkspaceExportResult> {
   const zip = new ZipBuilder()
   const entityCounts: Record<string, number> = {}
 
@@ -86,24 +87,12 @@ export async function buildWorkspaceArchive(workspaceSlug: string) {
   manifestFile.write(JSON.stringify(manifest, null, 2))
   manifestFile.close()
 
-  return { buffer: zip.finish(), entityCounts }
-}
-
-export async function buildWorkspaceExport(
-  runId: ExportRunId,
-  workspaceSlug: string
-): Promise<WorkspaceExportResult> {
-  const { buffer, entityCounts } = await buildWorkspaceArchive(workspaceSlug)
+  const buffer = zip.finish()
   const s3Key = `exports/${runId}.zip`
   await uploadObject(s3Key, buffer, 'application/zip')
 
   log.info({ run_id: runId, size_bytes: buffer.length, entities: entityCounts }, 'export uploaded')
-  return {
-    s3Key,
-    sizeBytes: buffer.length,
-    sha256: createHash('sha256').update(buffer).digest('hex'),
-    entityCounts,
-  }
+  return { s3Key, sizeBytes: buffer.length, entityCounts }
 }
 
 /**

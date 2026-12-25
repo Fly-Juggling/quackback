@@ -1,7 +1,7 @@
 /**
  * The workflow builder in the teammate's language (area
  * LANG-ADMIN-WORKFLOW-BUILDER), Languages plan phase 4, area A6: the top bar,
- * canvas, the trigger, condition and action inspectors, the add-step
+ * canvas, outline, the trigger, condition and action inspectors, the add-step
  * palette and the version history read in German and Arabic (right to left) and
  * Simplified Chinese, with no English from the catalogue, no raw message ids,
  * no unfilled placeholders and, in Arabic and Chinese, no stray Latin words.
@@ -10,7 +10,6 @@
  *
  * Set E2E_GALLERY_DIR to save a screenshot of each view.
  */
-import { waitForHydration } from '../../utils/helpers'
 import type { Page } from '@playwright/test'
 import { toUuid } from '@quackback/ids'
 import { test, expect } from '../../support/fixtures'
@@ -47,10 +46,10 @@ async function expectReads(
  * cuts short (a truncated title or eyebrow hides the end of the words).
  */
 async function overflowingCardText(page: Page): Promise<string[]> {
-  return page.locator('.wf-card').evaluateAll((nodes) =>
+  return page.locator('.react-flow__node').evaluateAll((nodes) =>
     nodes.flatMap((node) => {
       const box = node.getBoundingClientRect()
-      return [...node.querySelectorAll('span, div, strong, small')]
+      return [...node.querySelectorAll('span, div')]
         .filter((el) => el.children.length === 0 && (el.textContent ?? '').trim())
         .filter((el) => {
           const own = el.getBoundingClientRect()
@@ -86,20 +85,22 @@ test.describe('the workflow builder in the teammate language', () => {
         const workspace = await workspaceName()
         const { context, page, mate } = await adminPage(browser, newTeammate, { chosen: locale })
         const allow = [workspace, mate.name, mate.email, name, marker, ...KEPT_NAMES]
-        const card = (text: string) => page.locator('.wf-card').filter({ hasText: text })
+        const card = (text: string) => page.locator('.react-flow__node').filter({ hasText: text })
         try {
           await openAdminIn(page, `/admin/settings/workflows/${id}`, locale)
           const setLive = page.getByRole('button', {
             name: words['admin.automation.workflows.setLive'],
           })
-          await waitForHydration(setLive)
-          const canvas = page.getByRole('region', {
-            name: words['admin.automation.builder.editor.canvas'],
-          })
-          await expect(canvas.locator('.wf-card')).toHaveCount(4)
-          await expect(canvas).toContainText(words['admin.automation.graph.priority.high'])
+          await expect(setLive).toBeVisible({ timeout: 20_000 })
+          await expect(
+            page.getByText(words['admin.automation.builder.outline.title'], { exact: true })
+          ).toBeVisible()
+          await expect(
+            page.getByText(words['admin.automation.builder.inspector.select'])
+          ).toBeVisible()
           const trigger = words['admin.automation.graph.trigger.conversationCreated']
           await expect(card(trigger)).toBeVisible()
+          await expect(card(words['admin.automation.builder.card.allChannels'])).toBeVisible()
           await expectReads(page, locale, allow, 'builder')
           expect(await overflowingCardText(page), `${locale} card text past its card`).toEqual([])
           await snap(page, `builder-${locale}-canvas`)
@@ -107,16 +108,10 @@ test.describe('the workflow builder in the teammate language', () => {
           // The trigger inspector.
           await card(trigger).click()
           await expect(
-            page.getByRole('combobox', {
-              name: words['admin.automation.builder.editor.when'],
+            page.getByText(words['admin.automation.builder.trigger.whenThisHappens'], {
+              exact: true,
             })
           ).toBeVisible()
-          await expect(
-            page
-              .locator('summary')
-              .filter({ hasText: words['admin.automation.builder.card.allChannels'] })
-          ).toBeVisible()
-          await page.locator('.wf-advanced > summary').click()
           await expect(
             page.getByText(words['admin.automation.builder.trigger.frequencyCapHint'])
           ).toBeVisible()
@@ -126,13 +121,10 @@ test.describe('the workflow builder in the teammate language', () => {
           // The condition inspector.
           await card(words['admin.automation.builder.card.continueIf']).click()
           await expect(
-            page.getByText(words['admin.automation.builder.inspector.continueWhen'], {
+            page.getByText(words['admin.automation.builder.inspector.continueOnly'], {
               exact: true,
             })
           ).toBeVisible()
-          await expect(page.getByRole('textbox').filter({ visible: true }).last()).toHaveValue(
-            marker
-          )
           await expectReads(page, locale, allow, 'condition inspector')
           await snap(page, `builder-${locale}-condition`)
 
@@ -147,7 +139,7 @@ test.describe('the workflow builder in the teammate language', () => {
           await expectReads(page, locale, allow, 'palette')
           await snap(page, `builder-${locale}-palette`)
 
-          // The action inspector: change the priority and wait for autosave.
+          // The action inspector: change the priority and save.
           await card(words['admin.automation.graph.action.setPriority']).click()
           await expect(
             page.getByText(words['admin.automation.graph.action.setPriority']).last()
@@ -162,10 +154,11 @@ test.describe('the workflow builder in the teammate language', () => {
             .getByRole('option', { name: words['admin.automation.graph.priority.urgent'] })
             .click()
           await expect(
-            page.getByRole('combobox').filter({
-              hasText: words['admin.automation.graph.priority.urgent'],
-            })
+            page.getByText(words['admin.automation.builder.topBar.unsaved'], { exact: true })
           ).toBeVisible()
+          await page
+            .getByRole('button', { name: words['admin.automation.builder.topBar.save'] })
+            .click()
           await expect
             .poll(
               async () => {
@@ -186,18 +179,6 @@ test.describe('the workflow builder in the teammate language', () => {
           ).toBeVisible()
           await expect(setLive).toBeEnabled()
           await setLive.click()
-          const confirmation = page.getByRole('alertdialog')
-          await expect(confirmation.getByText(name, { exact: true })).toBeVisible()
-          await expect(confirmation).toContainText(trigger)
-          await expect(confirmation).toContainText(
-            words['admin.automation.workflows.editor.liveHint']
-          )
-          await expect(confirmation).not.toContainText(
-            words['admin.automation.graph.priority.urgent']
-          )
-          await confirmation
-            .getByRole('button', { name: words['admin.automation.workflows.setLive'] })
-            .click()
           await expect
             .poll(
               async () => {
@@ -214,10 +195,7 @@ test.describe('the workflow builder in the teammate language', () => {
 
           // The version history.
           await page
-            .getByRole('button', { name: words['admin.automation.builder.editor.options'] })
-            .click()
-          await page
-            .getByRole('menuitem', { name: words['admin.automation.builder.history.title'] })
+            .getByRole('button', { name: words['admin.automation.builder.topBar.history'] })
             .click()
           const sheet = page.getByRole('dialog').first()
           await expect(
@@ -258,7 +236,7 @@ test.describe('the workflow builder in the teammate language', () => {
         await expect(page.getByRole('button', { name: 'Set live' })).toBeVisible({
           timeout: 20_000,
         })
-        await expect(page.getByRole('region', { name: 'Workflow canvas' })).toBeVisible()
+        await expect(page.getByText('Outline', { exact: true })).toBeVisible()
         await expect(page.getByText('Continue if…', { exact: true })).toBeVisible()
         await expect(page.getByText('Set priority', { exact: true })).toBeVisible()
         await expect(page.locator('html')).toHaveAttribute('lang', 'en')

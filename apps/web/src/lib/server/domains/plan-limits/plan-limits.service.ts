@@ -10,8 +10,7 @@
  *
  * Runtime paths ask the narrow helpers below (`isFeatureLive`,
  * `isBoardOpen`, `isSeatPaused`, ...). Each fails open: a read error never
- * blocks a post, a delivery or a sign-in. Account changes that require a
- * definite result use readSeatPause, which propagates evaluation errors.
+ * blocks a post, a delivery or a sign-in.
  *
  * The rules apply wherever plan billing is on. On an install without it
  * nothing is read beyond the cached settings row and the phase is always ok.
@@ -61,7 +60,10 @@ import {
   loadMemberChoices,
   loadSendingDomainChoices,
   loadStatusComponentChoices,
-  type PlanLimitsSnapshot,
+  type BoardChoice,
+  type MemberChoice,
+  type SendingDomainChoice,
+  type StatusComponentChoice,
   modelConfigured,
 } from './plan-limits.loaders'
 
@@ -75,9 +77,17 @@ const INPUTS_KEY = CACHE_KEYS.PLAN_LIMITS_INPUTS
 /** The plan limits state as every caller sees it. See {@link PlanLimitsView}. */
 export type PlanLimits = PlanLimitsView & Pick<PlanLimitsEmailState, 'emailsSent'>
 
-export type { PlanLimitsSnapshot } from './plan-limits.loaders'
+/** Cached inputs. Each part is loaded the first time something needs it. */
+export interface PlanLimitsSnapshot {
+  usage?: Record<string, number>
+  configured?: Partial<Record<PlanFeatureKey, number>>
+  boards?: BoardChoice[]
+  members?: MemberChoice[]
+  statusComponents?: StatusComponentChoice[]
+  sendingDomains?: SendingDomainChoice[]
+}
 
-type SnapshotPart = Exclude<keyof PlanLimitsSnapshot, 'memberWindow'>
+type SnapshotPart = keyof PlanLimitsSnapshot
 
 interface Context {
   sources: PlanLimitsSources | null
@@ -166,7 +176,7 @@ async function loadPart(
       return { boards: await loadBoardChoices() }
     case 'members': {
       const graceEnd = stored ? new Date(stored.graceEndsAt) : null
-      return { members: await loadMemberChoices(graceEnd, stored?.seatActivityOrder !== undefined) }
+      return { members: await loadMemberChoices(graceEnd) }
     }
     case 'statusComponents':
       return { statusComponents: await loadStatusComponentChoices() }
@@ -179,19 +189,13 @@ async function loadPart(
 async function snapshotWith(
   parts: readonly SnapshotPart[],
   sources: PlanLimitsSources | null,
-  stored: PlanLimitsState | null,
-  memberWindow?: string,
-  cached?: PlanLimitsSnapshot
+  stored: PlanLimitsState | null
 ): Promise<PlanLimitsSnapshot> {
-  const snapshot = cached ?? (await readSnapshot())
-  const missing = parts.filter(
-    (part) =>
-      snapshot[part] === undefined || (part === 'members' && snapshot.memberWindow !== memberWindow)
-  )
+  const snapshot = await readSnapshot()
+  const missing = parts.filter((part) => snapshot[part] === undefined)
   if (missing.length === 0) return snapshot
   const loaded = await Promise.all(missing.map((part) => loadPart(part, sources, stored)))
   const merged: PlanLimitsSnapshot = Object.assign({}, snapshot, ...loaded)
-  if (missing.includes('members')) merged.memberWindow = memberWindow
   await cacheSet(INPUTS_KEY, merged, INPUTS_TTL_SECONDS)
   rememberPerRequest(INPUTS_KEY, merged)
   return merged
@@ -205,8 +209,6 @@ const CANDIDATE_PART: Partial<Record<PlanLimitIssueKey, SnapshotPart>> = {
 }
 
 export interface Evaluation {
-  /** The stored choices used to compute the view, before any concurrent edits. */
-  state: PlanLimitsState | null
   view: PlanLimits
   snapshot: PlanLimitsSnapshot
 }
@@ -240,7 +242,7 @@ async function evaluateNow(options: EvaluateOptions): Promise<Evaluation> {
     if (result.changed && options.persist) {
       await persist(context.sources?.planLimitsState ?? null, result.nextState)
     }
-    return { view: result.view, snapshot: {}, state: result.nextState }
+    return { view: result.view, snapshot: {} }
   }
 
   const featuresOff = Object.values(context.inputs.features).some((on) => !on)
@@ -264,17 +266,9 @@ async function evaluateNow(options: EvaluateOptions): Promise<Evaluation> {
   const needed = result.view.issues
     .map((issue) => CANDIDATE_PART[issue.key])
     .filter((part): part is SnapshotPart => part !== undefined)
-  // Never rank with a list read during grace or under another deadline or policy.
-  // Reuse the fresh list even if persisting the first ranking fails.
-  if (needed.length) {
-    const { view, nextState } = result
-    const withSso = nextState?.seatActivityOrder !== undefined
-    const period = [view.graceEndsAt, view.phase, withSso].join(':')
-    const full = await snapshotWith(needed, context.sources, nextState, period, snapshot)
-    if (full !== snapshot) {
-      snapshot = full
-      result = computePlanLimits(toInputs(snapshot), now)
-    }
+  if (needed.some((part) => snapshot[part] === undefined)) {
+    snapshot = await snapshotWith(needed, context.sources, context.inputs.stored)
+    result = computePlanLimits(toInputs(snapshot), now)
   }
 
   if (result.changed && options.persist) {
@@ -283,12 +277,11 @@ async function evaluateNow(options: EvaluateOptions): Promise<Evaluation> {
       // Another process wrote first: its state stands. Recompute from it.
       const fresh = parsePlanLimitsState(await readPlanLimitsStateFresh())
       result = computePlanLimits({ ...toInputs(snapshot), stored: fresh }, now)
-    } else if (
-      result.view.phase === 'grace' &&
-      result.nextState?.limitsKey !== context.inputs.stored?.limitsKey
-    ) {
-      // Only a new grace triggers mail. Adding seats to the current grace
-      // must not trigger it again. The send runs outside the evaluation,
+    } else if (result.nextState && result.view.phase === 'grace') {
+      // This process won the write of a changed, non-empty state, which is only
+      // ever a new grace (an unchanged state is never written, and a reader that
+      // merely adopts the stored one lost the write): tell the billing managers
+      // now, not at the next hourly slot. The send runs outside the evaluation,
       // so the plan limits it reads are real answers, not the guard's.
       const view = result.view
       evaluating.exit(() => {
@@ -300,7 +293,7 @@ async function evaluateNow(options: EvaluateOptions): Promise<Evaluation> {
   }
   // The emails' progress rides along so the hourly slot can skip a finished email.
   const view: PlanLimits = { ...result.view, emailsSent: result.nextState?.emailsSent }
-  return { view, snapshot, state: result.nextState }
+  return { view, snapshot }
 }
 
 async function persist(expected: unknown, next: PlanLimitsState | null): Promise<boolean> {
@@ -508,21 +501,14 @@ export async function seatHolders(): Promise<string[] | null> {
 /**
  * True only after grace, for a team member (a seat) without a seat holder's
  * place. Anyone who is not a seat (a service principal behind an API key, a
- * portal user) is never paused by this. Uses the usual cached inputs but
- * lets evaluation errors reach the caller.
+ * portal user) is never paused by this.
  */
-export async function readSeatPause(principalId: string): Promise<boolean> {
-  const { view, snapshot } = await evaluate({ now: new Date(), persist: true })
-  if (!enforcedOver(view, 'maxTeamSeats') || !view.seatHolderIds) return false
-  const isSeat = snapshot.members?.some((m) => m.id === principalId) ?? false
-  return isSeat && !view.seatHolderIds.includes(principalId)
-}
-
-/** Ordinary plan gates stay open on a read error. Account actions use
- * readSeatPause directly so that unavailable seat data stops the operation. */
 export async function isSeatPaused(principalId: string): Promise<boolean> {
   try {
-    return await readSeatPause(principalId)
+    const { view, snapshot } = await evaluate({ now: new Date(), persist: true })
+    if (!enforcedOver(view, 'maxTeamSeats') || !view.seatHolderIds) return false
+    const isSeat = snapshot.members?.some((m) => m.id === principalId) ?? false
+    return isSeat && !view.seatHolderIds.includes(principalId)
   } catch (err) {
     log.error({ err }, 'plan limits read failed; failing open')
     return false

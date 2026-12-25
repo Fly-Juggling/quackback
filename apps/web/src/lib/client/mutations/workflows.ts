@@ -9,49 +9,38 @@ import {
   reorderWorkflowsFn,
   type WorkflowDTO,
 } from '@/lib/server/functions/workflows'
-import { emailChannelKeys } from '@/lib/client/queries/email-channel-keys'
 import { workflowKeys } from '@/lib/client/queries/workflows'
 
-function useRefreshWorkflows() {
-  const queryClient = useQueryClient()
-  return () =>
-    Promise.all([
-      queryClient.invalidateQueries({ queryKey: workflowKeys.all() }),
-      // Email settings shows only saved rules that name an address.
-      queryClient.invalidateQueries({ queryKey: emailChannelKeys.config(), exact: true }),
-    ]).then(() => undefined)
-}
-
 export function useCreateWorkflow() {
-  const refresh = useRefreshWorkflows()
+  const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (data: Parameters<typeof createWorkflowFn>[0]['data']) =>
       createWorkflowFn({ data }),
-    onSuccess: refresh,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: workflowKeys.all() }),
   })
 }
 
 export function useUpdateWorkflow() {
-  const refresh = useRefreshWorkflows()
+  const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (data: Parameters<typeof updateWorkflowFn>[0]['data']) =>
       updateWorkflowFn({ data }),
-    onSuccess: refresh,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: workflowKeys.all() }),
   })
 }
 
 export function useSetWorkflowStatus() {
-  const refresh = useRefreshWorkflows()
+  const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (data: Parameters<typeof setWorkflowStatusFn>[0]['data']) =>
       setWorkflowStatusFn({ data }),
-    onSuccess: refresh,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: workflowKeys.all() }),
   })
 }
 
 /** Apply a drag order to the cached list the way the server applies it: the
  *  reordered ids take dense positions, everything else keeps the position it
- *  has, and the list re-sorts on the same (sortOrder, createdAt, id) key the
+ *  has, and the list re-sorts on the same (sortOrder, createdAt) key the
  *  server reads it back by. */
 function withOrder(list: readonly WorkflowDTO[], ids: readonly string[]): WorkflowDTO[] {
   const position = new Map(ids.map((id, i) => [id, i]))
@@ -60,15 +49,10 @@ function withOrder(list: readonly WorkflowDTO[], ids: readonly string[]): Workfl
       const next = position.get(wf.id)
       return next === undefined ? wf : { ...wf, sortOrder: next }
     })
-    .sort(
-      (a, b) =>
-        a.sortOrder - b.sortOrder ||
-        a.createdAt.localeCompare(b.createdAt) ||
-        a.id.localeCompare(b.id)
-    )
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt))
 }
 
-/** Persist the drag order for one workflow class, which is what decides the winner of
+/** Persist a trigger group's drag order, which is what decides the winner of
  *  the customer-facing first-match slot. Applied to the cached list up front so
  *  the dropped row stays where it was dropped instead of snapping back for the
  *  width of the round trip; a failed write restores the order it replaced. */
@@ -91,9 +75,9 @@ export function useReorderWorkflows() {
 }
 
 export function useDeleteWorkflow() {
-  const refresh = useRefreshWorkflows()
+  const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (id: string) => deleteWorkflowFn({ data: { id } }),
-    onSuccess: refresh,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: workflowKeys.all() }),
   })
 }

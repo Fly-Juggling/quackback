@@ -41,17 +41,11 @@ export interface LatestVersionResult {
  * The latest published release, for the admin app's update notice. One plain
  * GET to the public releases API, cached for an hour; it sends nothing about
  * this install. `DISABLE_UPDATE_CHECK=true` switches it off: no request is
- * made and no notice is shown. Cloud never asks (see update-check.ts), even
- * when this function is called directly rather than from the admin layout.
+ * made and no notice is shown.
  */
 export const getLatestVersion = createServerFn({ method: 'GET' }).handler(
   async (): Promise<LatestVersionResult | null> => {
-    if (config.isPooledTenancy || config.disableUpdateCheck) return null
-    // Imported here, not at the top: the admin route imports this module for
-    // isNewerVersion, and a top-level import would ship the settings service
-    // in the browser bundle.
-    const { getCloudConfig } = await import('@/lib/server/domains/settings/cloud/cloud.service')
-    if ((await getCloudConfig()).enabled) return null
+    if (config.disableUpdateCheck) return null
 
     // Return cached result if fresh
     if (versionCache && Date.now() < versionCache.expiresAt) {

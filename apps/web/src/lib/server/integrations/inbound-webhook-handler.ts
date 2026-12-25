@@ -45,13 +45,7 @@ export async function handleInboundWebhook(
   const body = await readTextBodyOr413(request, MAX_WEBHOOK_BODY_BYTES)
   if (body instanceof Response) return body
 
-  // Asana and Trello check the callback while register() is waiting for
-  // their response. A reachability challenge neither consumes an event nor
-  // saves a secret. It must work even if registration holds the only pool slot.
-  const handshake = definition.inbound.handshake?.(request)
-  if (handshake) return handshake
-
-  // Require an active connection for every delivery.
+  // Get integration record
   const integration = await db.query.integrations.findFirst({
     where: and(
       eq(integrations.integrationType, integrationType),
@@ -61,6 +55,9 @@ export async function handleInboundWebhook(
   if (!integration) {
     return new Response('Integration not configured', { status: 404 })
   }
+
+  const handshake = definition.inbound.handshake?.(request)
+  if (handshake) return handshake
 
   const config = (integration.config ?? {}) as Record<string, unknown>
   const webhookSecret = config.webhookSecret as string | undefined

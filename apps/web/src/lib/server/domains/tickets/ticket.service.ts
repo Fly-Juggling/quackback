@@ -43,7 +43,7 @@ import {
   type Actor,
   type SystemCascadeOptions,
 } from '@/lib/server/policy/types'
-import { ticketCursorFilter, ticketFilter } from '@/lib/server/policy/tickets'
+import { ticketFilter } from '@/lib/server/policy/tickets'
 import {
   afterMentionCursorSql,
   mentionTimeMicrosSql,
@@ -53,11 +53,9 @@ import {
 } from '@/lib/server/messages/note-mentions'
 import { PERMISSIONS } from '@/lib/shared/permissions'
 import type { PermissionKey } from '@/lib/shared/permissions'
-import { assertInboxAssignee } from '../principals/inbox-assignment'
 import { isTeamMember } from '@/lib/shared/roles'
 import { getTeam } from '@/lib/server/domains/teams'
-import { NotFoundError, ForbiddenError } from '@/lib/shared/errors'
-import { checkCursorAnchor, type CursorPolicy } from '@/lib/server/pagination'
+import { NotFoundError, ValidationError, ForbiddenError } from '@/lib/shared/errors'
 import { logger } from '@/lib/server/logger'
 import { priorityRankSql } from '@/lib/server/utils/priority-rank'
 import {
@@ -77,6 +75,7 @@ import { ticketFtsMatch } from './ticket-search.service'
 import { statusTransition, resolveStage } from './ticket.lifecycle'
 import { resolvePairConversationId } from './pair-thread.service'
 import { createTicketCore, publishTicketUpdated } from './ticket-intake.service'
+import { resolveTicketTypeForCreate } from './ticket-type.service'
 import { ticketScopeOf } from '@/lib/server/realtime/inbox-envelope'
 import {
   currentOwnerOf,
@@ -319,10 +318,7 @@ export function excludeConversationLinkedCondition(): SQL {
  * server-side against the active sort (mirrors `listConversationsForAgent`) so
  * a page boundary can't be spoofed and ties are handled deterministically.
  */
-export async function listTickets(
-  filter: TicketListFilter & CursorPolicy,
-  actor: Actor
-): Promise<TicketListPage> {
+export async function listTickets(filter: TicketListFilter, actor: Actor): Promise<TicketListPage> {
   const limit = Math.min(Math.max(filter.limit ?? DEFAULT_LIST_LIMIT, 1), MAX_LIST_LIMIT)
   const sort = filter.sort ?? 'recent'
 
@@ -343,9 +339,8 @@ export async function listTickets(
         updatedAt: sql<string>`${tickets.updatedAt}::text`,
       })
       .from(tickets)
-      .where(ticketCursorFilter(actor, filter.cursor, filter.strictCursor))
+      .where(eq(tickets.id, filter.cursor))
       .limit(1)
-    checkCursorAnchor(row, filter)
     if (row) cursor = row
   }
 
@@ -496,7 +491,14 @@ export async function createTicket(input: CreateTicketInput, actor: Actor): Prom
   // validated hard, mirroring assignTicket.
   let assigneePrincipalId = input.assigneePrincipalId ?? null
   if (assigneePrincipalId) {
-    await assertInboxAssignee(assigneePrincipalId, 'ticket', actor)
+    const [assignee] = await db
+      .select({ role: principal.role })
+      .from(principal)
+      .where(eq(principal.id, assigneePrincipalId))
+      .limit(1)
+    if (!assignee || !isTeamMember(assignee.role)) {
+      throw new ValidationError('INVALID_ASSIGNEE', 'Can only assign to a team member')
+    }
   } else {
     assigneePrincipalId = await currentOwnerOf(sourceAssignee)
   }
@@ -525,10 +527,24 @@ export async function createTicket(input: CreateTicketInput, actor: Actor): Prom
     companyId = requester?.companyId ?? null
   }
 
-  // Manual conversion links the existing conversation. For a new request,
-  // createTicketCore checks the category under the ticket type lock.
-  const withBackingConversation =
-    input.withBackingConversation ?? (!!input.requesterPrincipalId && !input.sourceConversationId)
+  // The create-from-a-conversation flow stays standalone here — it links its
+  // SOURCE conversation right after this call, and the pair unique would
+  // reject that second link if a backing conversation were minted first. An
+  // explicit withBackingConversation (API v1 / MCP) always wins. The category
+  // is the RESOLVED one: a caller that picks a registry type sends no bare
+  // category (the admin New ticket dialog), and the type's category decides.
+  let withBackingConversation = input.withBackingConversation
+  if (withBackingConversation === undefined) {
+    withBackingConversation =
+      !!input.requesterPrincipalId &&
+      !input.sourceConversationId &&
+      (
+        await resolveTicketTypeForCreate({
+          ticketTypeId: input.ticketTypeId,
+          category: input.type,
+        })
+      ).category === 'customer'
+  }
 
   return createTicketCore(
     {
@@ -944,12 +960,16 @@ export async function assignTicket(
 
   const patch: Partial<Ticket> = { updatedAt: new Date() }
 
-  if (
-    input.assigneePrincipalId !== undefined &&
-    input.assigneePrincipalId !== existing.assigneePrincipalId
-  ) {
+  if (input.assigneePrincipalId !== undefined) {
     if (input.assigneePrincipalId) {
-      await assertInboxAssignee(input.assigneePrincipalId, 'ticket', actor)
+      const [assignee] = await db
+        .select({ role: principal.role })
+        .from(principal)
+        .where(eq(principal.id, input.assigneePrincipalId))
+        .limit(1)
+      if (!assignee || !isTeamMember(assignee.role)) {
+        throw new ValidationError('INVALID_ASSIGNEE', 'Can only assign to a team member')
+      }
     }
     patch.assigneePrincipalId = input.assigneePrincipalId
   }
@@ -1134,9 +1154,7 @@ export async function softDeleteTicket(id: TicketId, actor: Actor): Promise<void
   await assertTicketVisible(id, actor)
   const [updated] = await db
     .update(tickets)
-    // deletedAt records the removal. Keep the last activity timestamp so
-    // a recent/oldest cursor still points between the same two tickets.
-    .set({ deletedAt: new Date(), updatedAt: sql`${tickets.updatedAt}` })
+    .set({ deletedAt: new Date(), updatedAt: new Date() })
     .where(and(eq(tickets.id, id), isNull(tickets.deletedAt)))
     .returning()
   if (updated) {

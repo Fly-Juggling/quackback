@@ -31,30 +31,24 @@ const updateCategoryBody = z.object({
   description: z.string().max(2000).nullable().optional(),
   isPublic: z.boolean().optional(),
   position: PositionSchema.optional(),
-  segmentIds: z.array(z.string()).max(50).optional(),
   parentId: z.string().nullable().optional(),
   icon: z.string().max(50).nullable().optional(),
 })
 
-function formatCategory(
-  cat: {
-    id: string
-    slug: string
-    name: string
-    description: string | null
-    icon: string | null
-    parentId: string | null
-    isPublic: boolean
-    position: number
-    segmentIds?: string[]
-    createdAt: Date
-    updatedAt: Date
-  },
-  manages = false
-) {
+function formatCategory(cat: {
+  id: string
+  slug: string
+  name: string
+  description: string | null
+  icon: string | null
+  parentId: string | null
+  isPublic: boolean
+  position: number
+  createdAt: Date
+  updatedAt: Date
+}) {
   return {
     id: cat.id,
-    ...(manages ? { segmentIds: cat.segmentIds ?? [] } : {}),
     slug: cat.slug,
     name: cat.name,
     description: cat.description,
@@ -85,7 +79,7 @@ export const Route = createFileRoute('/api/v1/help-center/categories/$categoryId
           // A private or gated category needs help_center.manage.
           await assertCategoryOpenToKey(access, categoryId)
           const category = await getCategoryById(categoryId)
-          return successResponse(formatCategory(category, access.manages))
+          return successResponse(formatCategory(category))
         } catch (error) {
           return handleDomainError(error)
         }
@@ -113,7 +107,7 @@ export const Route = createFileRoute('/api/v1/help-center/categories/$categoryId
           }
 
           const updated = await updateCategory(categoryId, parsed.data)
-          return successResponse(formatCategory(updated, true))
+          return successResponse(formatCategory(updated))
         } catch (error) {
           return handleDomainError(error)
         }

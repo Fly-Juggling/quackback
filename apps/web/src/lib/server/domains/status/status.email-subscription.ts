@@ -13,7 +13,6 @@
  * request gets the same answer, and an address asked for too often is
  * skipped silently.
  */
-import { earlierRows } from '@/lib/server/pagination'
 import { createHash, randomBytes } from 'node:crypto'
 import {
   db,
@@ -436,8 +435,7 @@ async function contactPrincipalFor(tx: StatusSubscriptionTx, email: string): Pro
 
 /** Email subscriptions still waiting to be confirmed, newest first, for the admin. */
 export async function listPendingSubscriptionRequests(
-  limit = 200,
-  cursor?: StatusSubscriptionRequestId
+  limit = 200
 ): Promise<StatusSubscriptionRequestAdminRow[]> {
   const rows = await db
     .select({
@@ -451,8 +449,8 @@ export async function listPendingSubscriptionRequests(
     })
     .from(statusSubscriptionRequests)
     .leftJoin(statusIncidents, eq(statusSubscriptionRequests.incidentId, statusIncidents.id))
-    .where(and(pendingRequest(), await earlierRows(statusSubscriptionRequests, cursor)))
-    .orderBy(desc(statusSubscriptionRequests.createdAt), desc(statusSubscriptionRequests.id))
+    .where(pendingRequest())
+    .orderBy(desc(statusSubscriptionRequests.createdAt))
     .limit(limit)
   return rows.map((r) => ({
     id: r.id,

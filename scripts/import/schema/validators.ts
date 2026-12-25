@@ -12,16 +12,9 @@ const optionalEmail = z
   .string()
   .transform((val) => (val === '' ? undefined : val))
   .pipe(z.string().email().optional())
-  .optional()
-
-// Empty cells and absent columns are equivalent. Reject calendar rollover
-// and timestamps without a zone so the host timezone cannot change replay.
-const timestamp = z
-  .union([z.iso.date(), z.iso.datetime({ offset: true }), z.literal('')])
-  .optional()
 
 const booleanFromString = z
-  .union([z.boolean(), z.string().regex(/^(true|false|1|0)?$/i)])
+  .union([z.boolean(), z.string()])
   .optional()
   .transform((val): boolean => {
     if (val === undefined) return false
@@ -29,49 +22,46 @@ const booleanFromString = z
     return val.toLowerCase() === 'true' || val === '1'
   })
 
-export const intermediatePostSchema = z.strictObject({
+export const intermediatePostSchema = z.object({
   id: z.string().min(1, 'Post ID is required'),
-  title: z.string().min(1, 'Title is required').max(200),
-  body: z.string().min(1, 'Body is required').max(10000),
+  title: z.string().min(1, 'Title is required'),
+  body: z.string().min(1, 'Body is required'),
   authorEmail: optionalEmail,
   authorName: z.string().optional(),
   board: z.string().optional(),
   status: z.string().optional(),
   moderation: z
-    .enum(['published', 'pending', 'spam', 'archived', ''])
+    .enum(['published', 'pending', 'spam', 'archived'])
     .optional()
-    .transform((val): 'published' | 'pending' | 'spam' | 'archived' => val || 'published'),
+    .transform((val): 'published' | 'pending' | 'spam' | 'archived' => val ?? 'published'),
   tags: z.string().optional(),
   roadmap: z.string().optional(),
   voteCount: z.coerce.number().int().min(0).optional(),
-  createdAt: timestamp,
+  createdAt: z.string().optional(),
   response: z.string().optional(),
-  responseAt: timestamp,
+  responseAt: z.string().optional(),
   responseBy: optionalEmail,
 })
 
-export const intermediateCommentSchema = z.strictObject({
-  id: z.string().optional(),
-  parentId: z.string().optional(),
+export const intermediateCommentSchema = z.object({
   postId: z.string().min(1, 'Post ID is required'),
   authorEmail: optionalEmail,
   authorName: z.string().optional(),
-  body: z.string().min(1, 'Comment body is required').max(5000),
+  body: z.string().min(1, 'Comment body is required'),
   isStaff: booleanFromString,
-  isPrivate: booleanFromString,
-  createdAt: timestamp,
+  createdAt: z.string().optional(),
 })
 
-export const intermediateVoteSchema = z.strictObject({
+export const intermediateVoteSchema = z.object({
   postId: z.string().min(1, 'Post ID is required'),
   voterEmail: z.string().email('Valid voter email is required'),
-  createdAt: timestamp,
+  createdAt: z.string().optional(),
 })
 
-export const intermediateNoteSchema = z.strictObject({
+export const intermediateNoteSchema = z.object({
   postId: z.string().min(1, 'Post ID is required'),
   authorEmail: optionalEmail,
   authorName: z.string().optional(),
-  body: z.string().min(1, 'Note body is required').max(5000),
-  createdAt: timestamp,
+  body: z.string().min(1, 'Note body is required'),
+  createdAt: z.string().optional(),
 })

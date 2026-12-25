@@ -52,7 +52,7 @@ vi.mock('../comment-form', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../comment-form')>()),
   CommentForm: () => null,
 }))
-vi.mock('@/components/shared/files/use-file-viewer', () => ({
+vi.mock('@/components/shared/files/file-viewer-context', () => ({
   useFileViewer: () => ({ open: vi.fn() }),
 }))
 vi.mock('@/lib/client/hooks/use-file-upload', () => {

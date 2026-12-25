@@ -1,7 +1,6 @@
-import { importAuthorship } from '@/lib/server/domains/api/authorship'
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
-import { withApiKeyAuth, assertApiPermissions } from '@/lib/server/domains/api/auth'
+import { withApiKeyAuth } from '@/lib/server/domains/api/auth'
 import { PERMISSIONS } from '@/lib/shared/permissions'
 import { InternalError, NotFoundError, ValidationError } from '@/lib/shared/errors'
 import {
@@ -15,11 +14,11 @@ import {
   parseOptionalTypeId,
   parseTypeIdArray,
 } from '@/lib/server/domains/api/validation'
-import { apiDateTime, parsePostDateRange } from '@/lib/server/domains/api/date-input'
+import { apiDateTime } from '@/lib/server/domains/api/date-input'
 import { contentJsonToMarkdown } from '@/lib/server/markdown-tiptap'
-import type { BoardId, PostStatusId, PostTagId } from '@quackback/ids'
+import type { BoardId, PrincipalId, PostStatusId, PostTagId } from '@quackback/ids'
 import { segmentIdsForPrincipal } from '@/lib/server/domains/segments/segment-membership.service'
-import { parseLimit, parseListCursor, readJsonBody } from '@/lib/server/domains/api/request'
+import { parseCursor, parseLimit, readJsonBody } from '@/lib/server/domains/api/request'
 import { ownerAttachmentsForApi } from '@/lib/server/domains/files/files.links'
 import { writeAttachmentsSchema } from '../-write-validation'
 
@@ -48,46 +47,51 @@ export const Route = createFileRoute('/api/v1/posts/')({
 
           const url = new URL(request.url)
 
-          const { cursor, strictCursor } = parseListCursor(url, 'post')
+          const cursor = parseCursor(url)
           const limit = parseLimit(url)
 
-          const boardId = parseOptionalTypeId<BoardId>(
-            url.searchParams.get('boardId'),
-            'board',
-            'boardId'
-          )
+          const boardIdParam = url.searchParams.get('boardId') ?? undefined
           const statusSlug = url.searchParams.get('status') ?? undefined
-          const tagIds = parseTypeIdArray<PostTagId>(
-            url.searchParams
-              .get('tagIds')
-              ?.split(',')
-              .map((id) => id.trim()),
-            'post_tag',
-            'tagIds'
-          )
+          const tagIdsParam = url.searchParams.get('tagIds') ?? undefined
           const search = url.searchParams.get('search') ?? undefined
-          const { dateFrom, dateTo } = parsePostDateRange(url)
-          const sort = url.searchParams.get('sort') ?? 'newest'
-          if (sort !== 'newest' && sort !== 'oldest' && sort !== 'votes') {
-            return badRequestResponse('Use newest, oldest or votes for sort')
-          }
+          const dateFromParam = url.searchParams.get('dateFrom') ?? undefined
+          const dateToParam = url.searchParams.get('dateTo') ?? undefined
+          const sort = (url.searchParams.get('sort') as 'newest' | 'oldest' | 'votes') ?? 'newest'
           const showDeleted = url.searchParams.get('showDeleted') === 'true'
 
+          const { isValidTypeId } = await import('@quackback/ids')
+          const boardId =
+            boardIdParam && isValidTypeId(boardIdParam, 'board')
+              ? (boardIdParam as BoardId)
+              : undefined
+
           const { listInboxPosts } = await import('@/lib/server/domains/posts/post.inbox')
+
+          const tagIdArray = tagIdsParam
+            ? (tagIdsParam
+                .split(',')
+                .filter((id) => id && isValidTypeId(id, 'post_tag')) as PostTagId[])
+            : undefined
+
+          const dateFrom = dateFromParam ? new Date(dateFromParam) : undefined
+          const dateTo = dateToParam ? new Date(dateToParam) : undefined
+          // Treat date-only dateTo (e.g. "2024-06-30") as end-of-day so the full day is included
+          if (dateTo && dateToParam && /^\d{4}-\d{2}-\d{2}$/.test(dateToParam)) {
+            dateTo.setUTCHours(23, 59, 59, 999)
+          }
 
           const result = await listInboxPosts({
             excludeTest: true,
             boardIds: boardId ? [boardId] : undefined,
             statusSlugs: statusSlug ? [statusSlug] : undefined,
-            tagIds,
+            tagIds: tagIdArray,
             search,
-            dateFrom,
-            dateTo,
+            dateFrom: dateFrom && !isNaN(dateFrom.getTime()) ? dateFrom : undefined,
+            dateTo: dateTo && !isNaN(dateTo.getTime()) ? dateTo : undefined,
             sort,
             showDeleted: showDeleted || undefined,
             limit,
             cursor,
-            strictCursor,
           })
 
           return successResponse(
@@ -150,11 +154,15 @@ export const Route = createFileRoute('/api/v1/posts/')({
           )
           const tagIds = parseTypeIdArray<PostTagId>(parsed.data.tagIds, 'post_tag', 'tag IDs')
 
-          // Require the live field permissions as well as the existing
-          // admin-only override rule. A custom role can omit these grants.
-          if (statusId) assertApiPermissions(auth, [PERMISSIONS.POST_SET_STATUS])
-          if (tagIds?.length) assertApiPermissions(auth, [PERMISSIONS.POST_SET_TAGS])
-          const { overridePrincipalId, createdAt } = importAuthorship(auth, parsed.data)
+          // Admin-only override; mirrors how createdAt is gated below.
+          const overridePrincipalId =
+            auth.role === 'admin'
+              ? parseOptionalTypeId<PrincipalId>(
+                  parsed.data.authorPrincipalId,
+                  'principal',
+                  'authorPrincipalId'
+                )
+              : undefined
           const targetPrincipalId = overridePrincipalId ?? auth.principalId
 
           const { createPost } = await import('@/lib/server/domains/posts/post.service')
@@ -185,6 +193,12 @@ export const Route = createFileRoute('/api/v1/posts/')({
               'authorPrincipalId may not reference a service principal'
             )
           }
+
+          // Only admins can set createdAt (for imports)
+          const createdAt =
+            parsed.data.createdAt && auth.role === 'admin'
+              ? new Date(parsed.data.createdAt)
+              : undefined
 
           // Build a policy actor from the API key's principal so canCreatePost
           // sees the correct team/role. API keys gated by role='team' above

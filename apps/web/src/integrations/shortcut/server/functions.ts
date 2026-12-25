@@ -4,7 +4,7 @@
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { PERMISSIONS } from '@/lib/shared/permissions'
-import { ValidationError } from '@/lib/shared/errors'
+import { ValidationError, withRefusalValues } from '@/lib/shared/errors'
 
 export interface ShortcutProject {
   id: string
@@ -18,12 +18,42 @@ export const saveShortcutTokenFn = createServerFn({ method: 'POST' })
     const { saveIntegration } = await import('@/lib/server/integrations/save')
 
     const auth = await requireAuth({ permission: PERMISSIONS.INTEGRATION_MANAGE })
-    const { verifyShortcut } = await import('@/lib/server/integrations/direct-connection')
-    const verified = await verifyShortcut(data)
+
+    // Validate the token by calling Shortcut's member-info endpoint
+    const response = await fetch('https://api.app.shortcut.com/api/v3/member', {
+      headers: {
+        'Shortcut-Token': data.apiToken,
+        'Content-Type': 'application/json',
+      },
+    })
+
+    if (!response.ok) {
+      if (response.status === 401) {
+        throw new ValidationError(
+          'INVALID_API_TOKEN',
+          'Invalid API token. Please check your Shortcut API token and try again.'
+        )
+      }
+      throw withRefusalValues(
+        new ValidationError(
+          'CONNECTION_TEST_FAILED',
+          `Failed to validate Shortcut token: HTTP ${response.status}`
+        ),
+        { status: response.status }
+      )
+    }
+
+    const memberInfo = (await response.json()) as {
+      workspace2?: { name: string; url_slug: string }
+    }
+
+    const workspaceName = memberInfo.workspace2?.name || 'Shortcut'
+    const workspaceSlug = memberInfo.workspace2?.url_slug || ''
+
     await saveIntegration('shortcut', {
       principalId: auth.principal.id,
-      ...verified,
-      permissions: auth.permissions,
+      accessToken: data.apiToken,
+      config: { workspaceSlug, workspaceName },
     })
   })
 

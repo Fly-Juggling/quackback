@@ -1,6 +1,5 @@
 import { defineMessage } from 'react-intl'
 import { signOut } from './auth-client'
-import { signedOut } from './sign-out-result'
 
 /**
  * Signs out, and says whether it worked. The auth client hands a refusal back
@@ -9,7 +8,8 @@ import { signedOut } from './sign-out-result'
  */
 export async function signOutChecked(): Promise<boolean> {
   try {
-    return signedOut(await signOut())
+    const result = (await signOut()) as { error?: unknown } | undefined
+    return !result?.error
   } catch {
     return false
   }

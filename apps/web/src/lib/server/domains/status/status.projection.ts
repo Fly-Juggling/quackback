@@ -83,7 +83,7 @@ export async function toPublicIncident(
     prefetchedUpdates ??
     (await db.query.statusIncidentUpdates.findMany({
       where: eq(statusIncidentUpdates.incidentId, incident.id),
-      orderBy: [asc(statusIncidentUpdates.createdAt), asc(statusIncidentUpdates.id)],
+      orderBy: [asc(statusIncidentUpdates.createdAt)],
     }))
 
   return {
@@ -211,7 +211,7 @@ export async function projectIncidents(
         statusIncidentUpdates.incidentId,
         rows.map((r) => r.id)
       ),
-      orderBy: [asc(statusIncidentUpdates.createdAt), asc(statusIncidentUpdates.id)],
+      orderBy: [asc(statusIncidentUpdates.createdAt)],
     }),
   ])
   const updatesByIncident = new Map<StatusIncidentId, IncidentUpdateRow[]>()

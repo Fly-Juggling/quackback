@@ -57,12 +57,7 @@ import {
   type PersonChip,
   type RoleChoice,
 } from '@/components/admin/settings/team/add-people'
-import {
-  RoleNotes,
-  RoleSelect,
-  useCanGrantRole,
-  useRoleChoice,
-} from '@/components/admin/settings/team/role-select'
+import { RoleNotes, RoleSelect, useRoleChoice } from '@/components/admin/settings/team/role-select'
 import { toastError } from '@/lib/client/error-notice'
 import { useCanChangePlan } from '@/lib/client/hooks/use-permission'
 import { addRefusalText, type AddRefusalShown } from './add-refusal-words'
@@ -178,8 +173,7 @@ function AddPeopleForm({
     initialPerson ? [{ kind: 'person', ...initialPerson }] : []
   )
   const [query, setQuery] = useState('')
-  const canGrant = useCanGrantRole(canGrantAdmin)
-  const [roleValue, setRoleValue] = useState(() => (canGrant('member') ? 'member' : ''))
+  const [roleValue, setRoleValue] = useState<string>('member')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<
     | (AddRefusalShown & {
@@ -194,7 +188,6 @@ function AddPeopleForm({
   )
 
   const role = useRoleChoice(roleValue)
-  const roleUnavailable = !canGrant(roleValue)
 
   const { data: seats } = useQuery({
     queryKey: ['settings', 'team', 'seats'],
@@ -233,7 +226,7 @@ function AddPeopleForm({
   }
 
   const submit = async () => {
-    if (roleUnavailable || chips.length === 0 || seatCheck?.over) return
+    if (chips.length === 0 || seatCheck?.over) return
     setSubmitting(true)
     setError(null)
     try {
@@ -254,7 +247,6 @@ function AddPeopleForm({
           principalId: result.principalId,
           needed: result.needed,
           free: result.free,
-          remaining: result.remaining,
         })
         return
       }
@@ -302,7 +294,7 @@ function AddPeopleForm({
 
   const over = seatCheck?.over ?? false
   const seatError = error?.code === 'SEAT_LIMIT'
-  const roleError = (roleValue !== '' && roleUnavailable) || error?.code === 'GRANT_CEILING'
+  const roleError = error?.code === 'GRANT_CEILING'
 
   return (
     <form
@@ -338,10 +330,10 @@ function AddPeopleForm({
             setRoleValue(v)
             if (roleError) setError(null)
           }}
-          canGrant={canGrant}
+          canGrantAdmin={canGrantAdmin}
           invalid={roleError}
         />
-        {roleValue && <RoleNotes role={role} refused={roleError} />}
+        <RoleNotes role={role} refused={roleError} />
       </div>
 
       {seatCheck && (
@@ -352,7 +344,7 @@ function AddPeopleForm({
         />
       )}
 
-      {roleValue && chips.length > 0 && !over && (
+      {chips.length > 0 && !over && (
         <ul
           aria-label={intl.formatMessage({
             id: 'admin.settings.workspace.addPeopleDialog.whatHappens',
@@ -373,10 +365,7 @@ function AddPeopleForm({
             defaultMessage="Cancel"
           />
         </Button>
-        <Button
-          type="submit"
-          disabled={roleUnavailable || chips.length === 0 || over || submitting}
-        >
+        <Button type="submit" disabled={chips.length === 0 || over || submitting}>
           {submitting
             ? intl.formatMessage({
                 id: 'admin.settings.workspace.addPeopleDialog.adding',

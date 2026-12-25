@@ -10,7 +10,7 @@ const iso = (d: Date | null | undefined) => (d ? d.toISOString() : '')
 async function fetchChangelog(offset: number, limit: number) {
   return db.query.changelogEntries.findMany({
     where: isNull(changelogEntries.deletedAt),
-    orderBy: [asc(changelogEntries.createdAt), asc(changelogEntries.id)],
+    orderBy: asc(changelogEntries.createdAt),
     offset,
     limit,
     columns: {

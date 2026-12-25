@@ -50,7 +50,6 @@ import { enqueueJob } from '@/lib/server/jobs/job-queue'
 import { getMainLanguage } from '@/lib/server/domains/settings/settings.service'
 import { teammateLanguageOf } from '@/lib/server/domains/settings/teammate-language'
 import { logger } from '@/lib/server/logger'
-import { conversationFilter } from '@/lib/server/policy/conversations'
 import type { Actor, Role } from '@/lib/server/policy/types'
 import { PERMISSIONS } from '@/lib/shared/permissions'
 import { isNotFoundError } from '@/lib/shared/errors'
@@ -231,11 +230,7 @@ async function loadAuthor(principalId: PrincipalId | null): Promise<{
   ])
   const role = row.role as Role
   const permissions = await permissionsForPrincipal(row.id, role)
-  if (
-    !permissions.has(PERMISSIONS.CONVERSATION_REPLY) ||
-    !permissions.has(PERMISSIONS.CONVERSATION_VIEW)
-  )
-    return null
+  if (!permissions.has(PERMISSIONS.CONVERSATION_REPLY)) return null
   return {
     actor: {
       principalId: row.id,
@@ -355,26 +350,18 @@ export async function sendLinkedReplies(target: LinkTarget): Promise<LinkedRepli
       result.sent += 1
       continue
     }
-    if (!author) {
-      await settle(link.id, { state: 'failed', error: 'author_unavailable' })
-      result.failed += 1
-      continue
-    }
-
-    // An assignment can change after the plan was written. Check the author's
-    // row scope before even loading translation context, as well as at send.
     const [conversation] = await db
       .select()
       .from(conversations)
-      .where(and(eq(conversations.id, link.conversationId), conversationFilter(author.actor)))
-    if (!conversation) {
-      await settle(link.id, { state: 'failed', error: 'not_visible' })
-      result.failed += 1
-      continue
-    }
-    if (conversation.status === 'closed') {
+      .where(eq(conversations.id, link.conversationId))
+    if (!conversation || conversation.status === 'closed') {
       await settle(link.id, { state: 'skipped', error: 'closed' })
       result.skipped += 1
+      continue
+    }
+    if (!author) {
+      await settle(link.id, { state: 'failed', error: 'author_unavailable' })
+      result.failed += 1
       continue
     }
 

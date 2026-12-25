@@ -1,6 +1,9 @@
 import { ArrowPathIcon } from '@heroicons/react/24/solid'
+import { useQuery } from '@tanstack/react-query'
 import { useIntl } from 'react-intl'
 import { useInfiniteScroll } from '@/lib/client/hooks/use-infinite-scroll'
+import { useSessionContext } from '@/lib/client/hooks/use-root-context'
+import { portalQueries } from '@/lib/client/queries/portal'
 import { RoadmapCard } from './roadmap-card'
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -32,6 +35,9 @@ export function RoadmapColumn({
   filters,
 }: RoadmapColumnProps) {
   const intl = useIntl()
+  const session = useSessionContext()
+  const isRealUser = !!session?.user && session.user.principalType !== 'anonymous'
+  const { data: capabilities } = useQuery(portalQueries.boardCapabilities())
   const { data, isFetchingNextPage, hasNextPage, fetchNextPage, isLoading } = usePublicRoadmapPosts(
     {
       roadmapId,
@@ -100,6 +106,9 @@ export function RoadmapColumn({
                     commentCount={post.commentCount}
                     board={{ slug: post.board.slug, name: post.board.name }}
                     eta={post.eta}
+                    canVote={capabilities?.permissions[post.board.id]?.canVote ?? false}
+                    votingClosed={capabilities?.permissions[post.board.id]?.readOnly ?? false}
+                    isAuthenticated={isRealUser}
                   />
                 </div>
               ))}

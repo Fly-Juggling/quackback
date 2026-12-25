@@ -415,14 +415,13 @@ describe('stopEnterFromReachingParentForm', () => {
       key,
       metaKey: !!mods.metaKey,
       ctrlKey: !!mods.ctrlKey,
-      preventDefault: vi.fn(),
       stopPropagation: vi.fn(),
     } as unknown as KeyboardEvent
   }
 
   it('stops plain Enter so a parent form cannot implicitly submit', () => {
     const event = keyEvent('Enter')
-    expect(stopEnterFromReachingParentForm(event, true)).toBe(false)
+    expect(stopEnterFromReachingParentForm(event)).toBe(false)
     expect(event.stopPropagation).toHaveBeenCalledOnce()
   })
 
@@ -438,23 +437,11 @@ describe('stopEnterFromReachingParentForm', () => {
     expect(event.stopPropagation).toHaveBeenCalledOnce()
   })
 
-  it.each(['metaKey', 'ctrlKey'])(
-    'reserves %s+Enter for the parent without stopping propagation',
-    (key) => {
-      const event = keyEvent('Enter', { [key]: true })
-      expect(stopEnterFromReachingParentForm(event, true)).toBe(true)
-      expect(event.preventDefault).toHaveBeenCalledOnce()
-      expect(event.stopPropagation).not.toHaveBeenCalled()
-    }
-  )
-
-  it('leaves Cmd/Ctrl+Enter to the editor by default', () => {
+  it('leaves Cmd/Ctrl+Enter alone for wrapper keyboard-submit handlers', () => {
     const meta = keyEvent('Enter', { metaKey: true })
     const ctrl = keyEvent('Enter', { ctrlKey: true })
     expect(stopEnterFromReachingParentForm(meta)).toBe(false)
     expect(stopEnterFromReachingParentForm(ctrl)).toBe(false)
-    expect(meta.preventDefault).not.toHaveBeenCalled()
-    expect(ctrl.preventDefault).not.toHaveBeenCalled()
     expect(meta.stopPropagation).not.toHaveBeenCalled()
     expect(ctrl.stopPropagation).not.toHaveBeenCalled()
   })

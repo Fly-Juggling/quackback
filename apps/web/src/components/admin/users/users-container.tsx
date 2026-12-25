@@ -30,7 +30,7 @@ import {
   serializeCondition,
   deserializeCondition,
 } from '@/components/admin/segments/segment-utils'
-import { companiesDirectoryQueries } from '@/lib/client/queries/companies-directory'
+import { companiesDirectoryQueries } from '@/lib/client/queries/users-page'
 import { usePermission } from '@/lib/client/hooks/use-permission'
 import { PERMISSIONS } from '@/lib/shared/permissions'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
@@ -52,21 +52,17 @@ const NewPersonDialog = lazy(() =>
   }))
 )
 
-// React.lazy remembers a rejected import. Keep the same views across renders,
-// but let a remount after a route error try the interrupted download again.
-function createUserViews() {
-  return {
-    UserDetail: lazy(() =>
-      import('@/components/admin/users/user-detail').then((m) => ({ default: m.UserDetail }))
-    ),
-    CompaniesView: lazy(() =>
-      import('@/components/admin/users/companies-view').then((m) => ({ default: m.CompaniesView }))
-    ),
-    CompanyDetail: lazy(() =>
-      import('@/components/admin/users/company-detail').then((m) => ({ default: m.CompanyDetail }))
-    ),
-  }
-}
+// The page opens on the people list. A person's profile (with its composer and
+// channel icons) and the Companies tab load the first time one is shown.
+const UserDetail = lazy(() =>
+  import('@/components/admin/users/user-detail').then((m) => ({ default: m.UserDetail }))
+)
+const CompaniesView = lazy(() =>
+  import('@/components/admin/users/companies-view').then((m) => ({ default: m.CompaniesView }))
+)
+const CompanyDetail = lazy(() =>
+  import('@/components/admin/users/company-detail').then((m) => ({ default: m.CompanyDetail }))
+)
 
 interface UsersContainerProps {
   currentMemberRole: string
@@ -74,7 +70,6 @@ interface UsersContainerProps {
 
 export function UsersContainer({ currentMemberRole }: UsersContainerProps) {
   const intl = useIntl()
-  const [{ UserDetail, CompaniesView, CompanyDetail }] = useState(createUserViews)
   // URL-based filter state
   const {
     filters,

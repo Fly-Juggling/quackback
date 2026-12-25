@@ -1,23 +1,22 @@
 /**
  * Conversation → webhook event bridge. Maps conversation/message rows to sanitized
- * event payloads on the shared event bus. Transactional callers record their events
- * with the change. Other producers still dispatch after commit.
+ * event payloads and dispatches them on the shared event bus. Fire-and-forget
+ * from conversation.service after a write commits: a dispatch failure must never break
+ * sending a message (matches the conversation.notify pattern).
  *
  * Conversation authors carry no userId (ConversationAuthorInput), so the EventActor is built
  * from actor.principalType rather than reusing buildEventActor (which keys on
  * userId). Synthetic anonymous emails are stripped via realEmail() everywhere
  * an email surfaces.
  */
-import type { CollectEvent } from '@/lib/server/events/outbox-dispatch'
 import type { ConversationId, SlaPolicyId } from '@quackback/ids'
-import type { Conversation, ConversationMessage, Transaction } from '@/lib/server/db'
+import type { Conversation, ConversationMessage } from '@/lib/server/db'
 import type { Actor } from '@/lib/server/policy/types'
 import type { ConversationAuthorInput } from './conversation.types'
 import type {
   EventActor,
   EventConversationData,
   EventConversationRef,
-  ConversationStatusOrigin,
   EventMessageData,
 } from '@/lib/server/events/types'
 import { realEmail } from '@/lib/shared/anonymous-email'
@@ -105,7 +104,11 @@ function messageData(
   }
 }
 
-async function applyDefaultSla(conversation: Conversation) {
+export async function emitConversationCreated(
+  actor: Actor,
+  author: ConversationAuthorInput,
+  conversation: Conversation
+): Promise<void> {
   // Apply before dispatch so a workflow's later apply_sla still wins the stamp.
   await safe('conversation.created.default-sla', async () => {
     const { getDefaultSlaPolicySettings } =
@@ -115,84 +118,9 @@ async function applyDefaultSla(conversation: Conversation) {
     if (!policyId || (await isTestCustomer(conversation.visitorPrincipalId))) return
     await applySlaToConversation(conversation.id as ConversationId, policyId as SlaPolicyId)
   })
-}
-
-/** Persist both triggers before acknowledging a visitor send. An opening
- * conversation needs its routing and default SLA before a rule runs. A
- * rating must be recorded before a rule can act on it. Give the sender
- * time to finish those steps outside the message transaction. A crash
- * during setup can delay delivery by at most the hold interval. */
-export async function recordVisitorEvents(
-  tx: Transaction,
-  actor: Actor,
-  author: ConversationAuthorInput,
-  message: ConversationMessage,
-  conversation: Conversation,
-  isFirstMessage: boolean,
-  considerAssistant: boolean
-) {
-  const { emit, EventDeliveryHold } = await import('@/lib/server/events/emit')
-  const { conversationCreated } = await import('@/lib/server/events/catalogue/conversation')
-  const { messageCreated } = await import('@/lib/server/events/catalogue/message')
-  const hold =
-    isFirstMessage || message.metadata?.blockReply?.kind === 'csat'
-      ? new EventDeliveryHold(new Date(Date.now() + 30_000))
-      : undefined
-  const input = {
-    entityId: conversation.id,
-    actor: {
-      type: actor.principalType === 'service' ? ('service' as const) : ('user' as const),
-      id: actor.principalId ?? undefined,
-    },
-    hold,
-  }
-  const openingId = isFirstMessage
-    ? await emit(tx, conversationCreated, {
-        ...input,
-        dedupeKey: `conversation.created:${conversation.id}`,
-        payload: { conversation: conversationData(conversation) },
-      })
-    : undefined
-  const messageEventId = await emit(tx, messageCreated, {
-    ...input,
-    dedupeKey: `message.created:${message.id}`,
-    payload: {
-      message: messageData(message, author, conversation),
-      conversation: conversationRef(conversation),
-      isFirstMessage,
-    },
-  })
-  const deferred =
-    considerAssistant &&
-    (await import('../workflows/workflow-assistant-turn').then((m) =>
-      m.deferAutomaticTurn(tx, conversation.id, message.id, messageEventId, openingId)
-    ))
-  const release = hold
-    ? async () => {
-        if (isFirstMessage) await applyDefaultSla(conversation)
-        await safe('visitor.events.release', () => hold.release())
-      }
-    : undefined
-  return { release, deferred }
-}
-
-export async function emitConversationCreated(
-  actor: Actor,
-  author: ConversationAuthorInput,
-  conversation: Conversation,
-  routeAfterWorkflows = false
-): Promise<boolean> {
-  await applyDefaultSla(conversation)
-  let deferred = false
-  await safe('conversation.created', async () => {
-    await dispatchConversationCreated(
-      toEventActor(actor, author),
-      conversationData(conversation),
-      routeAfterWorkflows
-    )
-    deferred = routeAfterWorkflows
-  })
-  return deferred
+  await safe('conversation.created', () =>
+    dispatchConversationCreated(toEventActor(actor, author), conversationData(conversation))
+  )
 }
 
 export async function emitMessageCreated(
@@ -204,37 +132,31 @@ export async function emitMessageCreated(
   // visitor-sent message (drives the team bell's anti-spam gate, WO-3 slice
   // 5); the caller knows it at send time, so it's threaded through rather
   // than re-derived here.
-  isFirstMessage: boolean,
-  collect?: CollectEvent
+  isFirstMessage: boolean
 ): Promise<void> {
-  const write = () =>
+  await safe('message.created', () =>
     dispatchMessageCreated(
       toEventActor(actor, author),
       messageData(message, author, conversation),
       conversationRef(conversation),
-      isFirstMessage,
-      collect
+      isFirstMessage
     )
-  if (collect) return write()
-  await safe('message.created', write)
+  )
 }
 
 export async function emitMessageNoteCreated(
   actor: Actor,
   author: ConversationAuthorInput,
   message: ConversationMessage,
-  conversation: Conversation,
-  tx?: Transaction
+  conversation: Conversation
 ): Promise<void> {
-  const write = () =>
+  await safe('message.note_created', () =>
     dispatchMessageNoteCreated(
       toEventActor(actor, author),
       messageData(message, author, conversation),
-      conversationRef(conversation),
-      tx
+      conversationRef(conversation)
     )
-  if (tx) return write()
-  await safe('message.note_created', write)
+  )
 }
 
 export async function emitMessageDeleted(
@@ -270,44 +192,34 @@ export async function emitMessageUpdated(
 export async function emitConversationStatusChanged(
   actor: Actor,
   conversation: Conversation,
-  previousStatus: string,
-  origin?: ConversationStatusOrigin,
-  tx?: Transaction
+  previousStatus: string
 ): Promise<void> {
-  const write = () =>
+  await safe('conversation.status_changed', () =>
     dispatchConversationStatusChanged(
       toEventActor(actor),
       conversationRef(conversation),
       previousStatus,
-      conversation.status,
-      origin,
-      tx
+      conversation.status
     )
-  // A transactional producer must roll back on failure. Other status
-  // producers still dispatch after commit and use the best-effort path.
-  if (tx) return write()
-  await safe('conversation.status_changed', write)
+  )
 }
 
 export async function emitConversationAssigned(
   actor: Actor,
   conversation: Conversation,
   previousAgentPrincipalId: string | null,
-  previousTeamId: string | null,
-  collect?: CollectEvent
+  previousTeamId: string | null
 ): Promise<void> {
-  const write = () =>
+  await safe('conversation.assigned', () =>
     dispatchConversationAssigned(
       toEventActor(actor),
       conversationRef(conversation),
       conversation.assignedAgentPrincipalId ?? null,
       previousAgentPrincipalId,
       conversation.assignedTeamId ?? null,
-      previousTeamId,
-      collect
+      previousTeamId
     )
-  if (collect) return write()
-  await safe('conversation.assigned', write)
+  )
 }
 
 export async function emitConversationPriorityChanged(

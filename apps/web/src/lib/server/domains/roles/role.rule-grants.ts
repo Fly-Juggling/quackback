@@ -24,12 +24,10 @@ import { ForbiddenError, NotFoundError, ValidationError } from '@/lib/shared/err
 import {
   adminTierRoleIds,
   roleRuleGrantsToCheck,
-  roleRulePresetsToCheck,
   roleRuleRoleIds,
   type RoleRuleGrantCheck,
 } from '@/lib/shared/sso-claim-mapping-edit'
-import type { Role } from '@/lib/shared/roles'
-import { assertGrantableRole, assertCanGrantTeamRole, assertPresetGrant } from './role.grants'
+import { assertGrantableRole } from './role.grants'
 
 /**
  * Check the grants a mapping save makes, then report which of the roles its
@@ -43,16 +41,8 @@ export async function checkRoleRuleGrants(
   before: unknown,
   after: unknown,
   granter: readonly PermissionKey[] | undefined,
-  exec: Database | Transaction = db,
-  tier?: Role,
-  defaultGrant?: Role
+  exec: Database | Transaction = db
 ): Promise<{ adminTierRoleIds: Set<string> }> {
-  const presets = new Set(roleRulePresetsToCheck(before, after))
-  if (defaultGrant === 'admin' || defaultGrant === 'member') presets.add(defaultGrant)
-  for (const preset of presets) {
-    assertCanGrantTeamRole(preset, tier)
-    assertPresetGrant(preset, granter)
-  }
   const granted = roleRuleGrantsToCheck(before, after)
   if (granted.length > 0) {
     const added = new Set(roleRuleRoleIds(after, { newSince: before }))
@@ -97,19 +87,9 @@ export async function checkRoleRuleGrants(
 }
 
 /** The grant check for one saving admin, for the identity-provider saves. */
-export function roleRuleGrantCheck(
-  granter: readonly PermissionKey[],
-  tier?: Role
-): RoleRuleGrantCheck {
+export function roleRuleGrantCheck(granter: readonly PermissionKey[]): RoleRuleGrantCheck {
   // The executor comes through the shared type untyped; it is the save's
   // transaction, which the checks read on instead of the shared pool.
-  return (before, after, executor, defaultGrant) =>
-    checkRoleRuleGrants(
-      before,
-      after,
-      granter,
-      executor as Database | Transaction | undefined,
-      tier,
-      defaultGrant
-    )
+  return (before, after, executor) =>
+    checkRoleRuleGrants(before, after, granter, executor as Database | Transaction | undefined)
 }

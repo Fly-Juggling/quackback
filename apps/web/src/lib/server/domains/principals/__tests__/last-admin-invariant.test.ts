@@ -169,7 +169,7 @@ describe('setPrincipalRole — last-admin invariant (guard branching)', () => {
     expect(serialized).not.toContain(TARGET_PRINCIPAL_ID)
   })
 
-  it('locks the role write but skips the count for a non-admin', async () => {
+  it('skips the lock/count entirely when the target is not currently an admin', async () => {
     hoisted.mockFindFirst.mockResolvedValue({
       type: 'user',
       role: 'member',
@@ -178,16 +178,18 @@ describe('setPrincipalRole — last-admin invariant (guard branching)', () => {
 
     await setPrincipalRole({ principalId: TARGET_PRINCIPAL_ID }, 'member')
 
-    expect(hoisted.mockExecute).toHaveBeenCalled()
+    // Nothing to protect — a non-admin being "demoted" never needs the
+    // last-admin count. The role write still proceeds normally.
     expect(hoisted.mockSelectWhere).not.toHaveBeenCalled()
     expect(hoisted.mockUpdateSet).toHaveBeenCalledWith(expect.objectContaining({ role: 'member' }))
   })
 
-  it('locks promotions to admin without counting admins', async () => {
+  it('skips the lock/count entirely when promoting to admin', async () => {
     await setPrincipalRole({ principalId: TARGET_PRINCIPAL_ID }, 'admin')
 
-    // Promotions share the lock but cannot shrink the admin set.
-    expect(hoisted.mockExecute).toHaveBeenCalled()
+    // role === 'admin' short-circuits both the transaction wrap and the
+    // guard block (`role !== 'admin'` gates both) — promotions never
+    // shrink the admin set, so there's nothing to protect.
     expect(hoisted.mockSelectWhere).not.toHaveBeenCalled()
     expect(hoisted.mockUpdateSet).toHaveBeenCalledWith(expect.objectContaining({ role: 'admin' }))
   })

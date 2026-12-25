@@ -85,7 +85,6 @@ import { recompute } from './status.recompute'
 import type {
   CreateStatusComponentInput,
   StatusComponentRow,
-  StatusComponentStatus,
   UpdateStatusComponentInput,
 } from './status.types'
 
@@ -288,11 +287,7 @@ function changedWhileSaving(): ConflictError {
  */
 export async function updateStatusComponent(
   id: StatusComponentId,
-  input: UpdateStatusComponentInput & {
-    /** The API can submit these changes together with the details. */
-    manualStatus?: StatusComponentStatus
-    paused?: boolean
-  },
+  input: UpdateStatusComponentInput,
   deps: MonitorWriteDeps = {}
 ): Promise<StatusComponentRow> {
   const before = await findComponentOrThrow(id)
@@ -318,23 +313,13 @@ export async function updateStatusComponent(
         ...ctx,
         storedSecrets: openSecrets(locked),
       })
-      // A PATCH can change the check type itself. Validate the requested controls
-      // against the locked row and its new settings before issuing a push URL.
-      if (input.manualStatus !== undefined && (resolved.wasChecked || resolved.checked)) {
-        throw monitorControlled()
-      }
-      if (input.paused !== undefined && !resolved.checked) throw manualPauseError()
-      const pauseChanged = input.paused !== undefined && input.paused !== (locked.pausedAt !== null)
       const switched = resolved.checked !== resolved.wasChecked
       if (resolved.checked && !resolved.wasChecked) await assertMonitorRoom(tx, ctx.limits)
       if (locked.visibility === 'hidden' && resolved.values.visibility !== 'hidden') {
         await assertPublicLineRoom(tx, ctx.limits)
       }
-      if (pauseChanged && !input.paused) await prepareResume(tx, id, ctx.limits)
       if (resolved.checkChanged) {
         await resetMonitorForCheckChange(id, tx)
-      } else if (pauseChanged && input.paused) {
-        await resetMonitorForCheckChange(id, tx, 'paused')
       } else if (open?.state === 'not_posted') {
         await reschedulePost(tx, open, locked, resolved.values)
       }
@@ -359,8 +344,6 @@ export async function updateStatusComponent(
           ...resolved.values,
           ...(resolved.secrets !== undefined && { checkSecretsEnc: sealed(resolved.secrets) }),
           ...(switched && { publishedCheckState: null, pausedAt: null }),
-          ...(input.manualStatus !== undefined && { manualStatus: input.manualStatus }),
-          ...(pauseChanged && { pausedAt: input.paused ? new Date() : null }),
           updatedAt: new Date(),
         })
         .where(eq(statusComponents.id, id))
@@ -380,21 +363,6 @@ export async function updateStatusComponent(
   return withPushUrl(toComponentRow(row), token)
 }
 
-function manualPauseError(): ValidationError {
-  return new ValidationError('VALIDATION_ERROR', 'A manual monitor has no check to pause.')
-}
-
-async function prepareResume(tx: Transaction, id: StatusComponentId, limits: TierLimits) {
-  // This monitor is among those counted, so room means fewer than the cap without it.
-  const error = statusMonitorLimitError((await countCheckedMonitors(tx)) - 1, limits)
-  if (error) throw error
-  // Pings while paused are stored; a resumed heartbeat waits for a new one.
-  await tx
-    .update(statusMonitorState)
-    .set({ lastPingAt: null })
-    .where(eq(statusMonitorState.componentId, id))
-}
-
 /**
  * Pause or resume a checked monitor. Paused, it is not checked, its Not
  * posted downtime closes, and its line shows `manual_status`; paused time is
@@ -409,7 +377,9 @@ export async function setStatusMonitorPaused(
   deps: MonitorWriteDeps = {}
 ): Promise<StatusComponentRow> {
   const before = await findComponentOrThrow(id)
-  if (!isCheckedType(before.checkType)) throw manualPauseError()
+  const notChecked = () =>
+    new ValidationError('VALIDATION_ERROR', 'A manual monitor has no check to pause.')
+  if (!isCheckedType(before.checkType)) throw notChecked()
   const { limits } = await readContext({ limits: !paused, sources: false }, deps)
 
   const row = await retryOnDeadlock(() =>
@@ -417,13 +387,20 @@ export async function setStatusMonitorPaused(
       await lockMonitorState(tx, id)
       await lockOpenDowntime(tx, id)
       const locked = await lockComponent(tx, id)
-      if (!isCheckedType(locked.checkType)) throw manualPauseError()
+      if (!isCheckedType(locked.checkType)) throw notChecked()
       if (paused === (locked.pausedAt !== null)) return locked
 
       if (paused) {
         await resetMonitorForCheckChange(id, tx, 'paused')
       } else {
-        await prepareResume(tx, id, limits)
+        // This monitor is among those counted, so room means fewer than the cap without it.
+        const error = statusMonitorLimitError((await countCheckedMonitors(tx)) - 1, limits)
+        if (error) throw error
+        // Pings while paused are stored; a resumed heartbeat waits for a new one.
+        await tx
+          .update(statusMonitorState)
+          .set({ lastPingAt: null })
+          .where(eq(statusMonitorState.componentId, id))
       }
       await tx
         .update(statusComponents)

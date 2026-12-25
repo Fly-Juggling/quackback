@@ -35,14 +35,7 @@ export interface ForkLane {
 
 export type StepListItem =
   | { type: 'step'; id: string; data: StepNodeData; insertionBefore: Insertion }
-  | {
-      type: 'fork'
-      id: string
-      step: TreeStep
-      data: StepNodeData
-      insertionBefore: Insertion
-      lanes: ForkLane[]
-    }
+  | { type: 'fork'; id: string; data: StepNodeData; insertionBefore: Insertion; lanes: ForkLane[] }
   | { type: 'add'; insertion: Insertion }
   | { type: 'end' }
 
@@ -74,7 +67,6 @@ function walkLane(
     if (fan) {
       items.push({
         type: 'fork',
-        step,
         id: step.id,
         data,
         insertionBefore,

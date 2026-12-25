@@ -20,7 +20,10 @@ import { StageChip } from '@/components/shared/ticket-stage'
 import { cn } from '@/lib/shared/utils'
 import { WidgetTicketListSkeleton } from './widget-skeletons'
 
-import { widgetMyTicketsKey } from './widget-tickets-query'
+/** The own-tickets list query key (shared with the Home recent-tickets card). */
+export function widgetMyTicketsKey(sessionVersion: number) {
+  return ['widget', 'myTickets', sessionVersion] as const
+}
 
 /**
  * The Tickets tab — the signed-in requester's own tickets, newest-activity

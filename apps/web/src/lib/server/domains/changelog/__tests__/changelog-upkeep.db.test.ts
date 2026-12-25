@@ -76,7 +76,6 @@ vi.mock('@/lib/server/events/dispatch', async (importOriginal) => ({
   dispatchChangelogPublished: vi.fn(),
 }))
 vi.mock('../changelog-embedding.service', () => ({ embedChangelogEntryOnPublish: vi.fn() }))
-vi.mock('../changelog-upkeep', { spy: true })
 
 import { and, changelogEntries, changelogEntryTranslations, eq } from '@/lib/server/db'
 import { runHelpCenterTranslate } from '@/lib/server/domains/help-center/help-center-translate-queue'
@@ -122,12 +121,6 @@ function job(payload: Record<string, unknown>): ClaimedJob {
   }
 }
 
-// Saves start draft work in the background. Wait for it before checking the
-// rows, especially when the correct result is an empty queue.
-async function waitForDraftQueue() {
-  await Promise.all(vi.mocked(queueChangelogDrafts).mock.results.map((result) => result.value))
-}
-
 async function queued() {
   const result = await testDb.execute(sql`
     SELECT payload, run_at FROM job_queue
@@ -167,7 +160,6 @@ const aiDraft = { status: 'draft' as const, checkResult: { ok: true, issues: [] 
 describe.skipIf(!fixture.available)('automatic changelog drafts', () => {
   beforeEach(async () => {
     await fixture.begin()
-    vi.mocked(queueChangelogDrafts).mockClear()
     Object.assign(state, {
       on: true,
       extra: ['de', 'fr'],
@@ -190,18 +182,15 @@ describe.skipIf(!fixture.available)('automatic changelog drafts', () => {
   afterAll(fixture.close)
 
   describe('what queues them', () => {
-    it('publishing quietly still queues one per other supported language', async () => {
-      await set({ notifyOnPublish: false })
-      await notifyChangelogPublished(ENTRY, { type: 'service', displayName: 'test' })
-      await waitForDraftQueue()
-      expect(await queuedLocales()).toEqual(['de', 'fr'])
+    it('publishing queues one per other supported language', async () => {
+      await notifyChangelogPublished(ENTRY, { type: 'service', displayName: 'test' }, false)
+      await vi.waitFor(async () => expect(await queuedLocales()).toEqual(['de', 'fr']))
     })
 
     it('editing the text of a published entry queues them', async () => {
       await set({ notifiedAt: new Date() })
       await updateChangelog(ENTRY, { title: 'Darker mode' })
-      await waitForDraftQueue()
-      expect(await queuedLocales()).toEqual(['de', 'fr'])
+      await vi.waitFor(async () => expect(await queuedLocales()).toEqual(['de', 'fr']))
     })
 
     it('queues nothing again for the same text', async () => {
@@ -220,8 +209,7 @@ describe.skipIf(!fixture.available)('automatic changelog drafts', () => {
           config: { changelogId: ENTRY },
         })
       )
-      await waitForDraftQueue()
-      expect(await queuedLocales()).toEqual(['de', 'fr'])
+      await vi.waitFor(async () => expect(await queuedLocales()).toEqual(['de', 'fr']))
     })
 
     it('a save that changes no text brings back no draft a person deleted', async () => {
@@ -231,7 +219,7 @@ describe.skipIf(!fixture.available)('automatic changelog drafts', () => {
         content: 'It is here.',
         publishState: { type: 'published' },
       })
-      await waitForDraftQueue()
+      await new Promise((resolve) => setTimeout(resolve, 50))
       expect(await queued()).toEqual([])
     })
 
@@ -346,8 +334,7 @@ describe.skipIf(!fixture.available)('automatic changelog drafts', () => {
     it('runs again at the next save, but not the ones that did', async () => {
       await set({ notifiedAt: new Date() })
       await updateChangelog(ENTRY, { title: 'Dark mode' })
-      await waitForDraftQueue()
-      expect(await queuedLocales()).toEqual(['de'])
+      await vi.waitFor(async () => expect(await queuedLocales()).toEqual(['de']))
     })
 
     it('runs again in the daily catch-up', async () => {

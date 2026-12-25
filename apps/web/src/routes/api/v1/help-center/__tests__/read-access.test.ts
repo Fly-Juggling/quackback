@@ -212,11 +212,7 @@ describe('a key without help_center.manage', () => {
       expect(await res.text()).not.toContain('Secret plan')
       expect(listArticles).not.toHaveBeenCalled()
       expect(listPublicArticles).toHaveBeenCalledWith(
-        expect.objectContaining({
-          categoryId: 'kb_category_1',
-          searchMode: 'keyword',
-          strictCursor: false,
-        })
+        expect.objectContaining({ categoryId: 'kb_category_1' })
       )
     })
 
@@ -356,10 +352,7 @@ describe('a key with help_center.manage', () => {
       request: get('http://localhost/api/v1/help-center/articles?status=draft'),
     })
     expect(await articles.text()).toContain('Secret plan')
-    expect(listArticles).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 'draft', strictCursor: false }),
-      { searchMode: 'keyword' }
-    )
+    expect(listArticles).toHaveBeenCalledWith(expect.objectContaining({ status: 'draft' }))
 
     const categories = await handlers(CategoriesListRoute).GET({
       request: get('http://localhost/api/v1/help-center/categories'),

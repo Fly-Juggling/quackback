@@ -17,7 +17,7 @@ import {
   UnauthorizedErrorSchema,
   ValidationErrorSchema,
 } from './common'
-import { cursorListErrors, ForbiddenErrorSchema } from './errors'
+import { ForbiddenErrorSchema } from './errors'
 
 const DowntimeSchema = z
   .object({
@@ -157,7 +157,6 @@ registerPath('/status/monitors/{monitorId}/downtimes', {
           },
         },
       },
-      400: cursorListErrors[400],
       401: errors[401],
       403: errors[403],
       404: { ...errors[404], description: 'Monitor not found' },
@@ -231,17 +230,7 @@ registerPath('/status/downtimes/{downtimeId}/snooze', {
         },
       },
     },
-    responses: {
-      200: {
-        description: 'Snoozed',
-        content: {
-          'application/json': {
-            schema: createItemResponseSchema(z.object({}), 'Confirmed downtime action'),
-          },
-        },
-      },
-      ...errors,
-    },
+    responses: { 200: { description: 'Snoozed' }, ...errors },
   },
 })
 
@@ -251,33 +240,13 @@ registerPath('/status/downtimes/{downtimeId}/dismiss', {
     summary: 'Mark a Not posted incident Not an outage',
     description: `Dismisses it: it never posts, and can't be posted as a past incident until the dismissal is undone. Dismissing twice is a no-op.${REQUIRES}`,
     parameters: downtimeParam,
-    responses: {
-      200: {
-        description: 'Dismissed',
-        content: {
-          'application/json': {
-            schema: createItemResponseSchema(z.object({}), 'Confirmed downtime action'),
-          },
-        },
-      },
-      ...errors,
-    },
+    responses: { 200: { description: 'Dismissed' }, ...errors },
   },
   delete: {
     tags: ['Status'],
     summary: 'Undo Not an outage',
     description: `Makes a dismissed incident Not posted again. An ongoing one waits at least 5 minutes before it can post with no person.${REQUIRES}`,
     parameters: downtimeParam,
-    responses: {
-      200: {
-        description: 'Not posted again',
-        content: {
-          'application/json': {
-            schema: createItemResponseSchema(z.object({}), 'Confirmed downtime action'),
-          },
-        },
-      },
-      ...errors,
-    },
+    responses: { 200: { description: 'Not posted again' }, ...errors },
   },
 })

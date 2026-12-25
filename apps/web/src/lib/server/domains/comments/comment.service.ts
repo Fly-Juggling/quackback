@@ -33,11 +33,9 @@ import {
   takeHeldStatusNotice,
   type HeldStatusNotice,
 } from '@/lib/server/domains/posts/post.status-hold'
-import { discardRehostedImages } from '@/lib/server/content/rehost-images'
 import { prepareCommentContent } from './comment-content'
 import { contentHoldReason } from '@/lib/server/content/content-holds'
 import type { CreateCommentInput, CreateCommentResult } from './comment.types'
-import type { FeedbackReceipt } from '@/lib/server/feedback-receipt'
 import { canCreateComment, canViewPost } from '@/lib/server/policy/posts'
 import type { Actor } from '@/lib/server/policy/types'
 import { can } from '@/lib/server/policy/authorize'
@@ -69,7 +67,6 @@ interface CommentAuthor {
 
 /** Copies of uploads a comment body shows, held until the comment is written or refused. */
 interface InlineCopiesSlot {
-  uploadedKeys: string[]
   copies: { discard(): Promise<void>; committed(): Promise<void> } | null
 }
 
@@ -81,18 +78,16 @@ export async function createComment(
 ): Promise<CreateCommentResult> {
   // A refusal anywhere before the comment is written deletes the copies made
   // of uploads its body shows; after it is written, discard does nothing.
-  const inline: InlineCopiesSlot = { copies: null, uploadedKeys: [] }
+  const inline: InlineCopiesSlot = { copies: null }
   try {
     return await writeComment(input, author, actor, options, inline)
   } catch (err) {
-    if (inline.uploadedKeys.length) await discardRehostedImages(inline.uploadedKeys)
     await inline.copies?.discard()
     throw err
   }
 }
 
 interface CreateCommentOptions {
-  receipt?: FeedbackReceipt<PostCommentId>
   /** Other post edits submitted with this status comment. */
   writeFields?: (tx: Transaction) => Promise<string>
   skipDispatch?: boolean
@@ -219,13 +214,6 @@ async function writeComment(
     )
   }
 
-  if (isPrivate && !can(actor, PERMISSIONS.COMMENT_VIEW_PRIVATE)) {
-    if (parentIsPrivate) throw new NotFoundError('COMMENT_NOT_FOUND', 'Comment not found')
-    throw new ForbiddenError(
-      'PRIVATE_COMMENT_FORBIDDEN',
-      'Private comments require comment.view_private'
-    )
-  }
   // Determine if a status change should be applied
   // Only for team members, root-level comments, with a valid statusId
   // Re-picking the post's current status is no change: the comment posts as a
@@ -245,23 +233,6 @@ async function writeComment(
     )
   }
 
-  // A receipt acknowledges this author's comment only after today's
-  // visibility, privacy and status permissions have been checked above.
-  if (options?.receipt?.savedId) {
-    const saved = await db.query.postComments.findFirst({
-      where: and(
-        eq(postComments.id, options.receipt.savedId),
-        eq(postComments.postId, post.id),
-        eq(postComments.principalId, author.principalId),
-        eq(postComments.isPrivate, isPrivate),
-        isNull(postComments.deletedAt)
-      ),
-    })
-    if (!saved || (saved.moderationState !== 'published' && saved.moderationState !== 'pending'))
-      throw new NotFoundError('COMMENT_NOT_FOUND', 'Comment not found')
-    return { comment: saved, post: { id: post.id, title: post.title, boardSlug: board.slug } }
-  }
-
   const trimmedContent = input.content.trim()
   // Who takes files into the comment, inline or attached.
   const sender = options?.attachmentSender ?? {
@@ -277,7 +248,6 @@ async function writeComment(
     contentJson: input.contentJson,
     authorIsTeamMember,
     principalId: author.principalId,
-    uploadedKeys: inline.uploadedKeys,
     sender,
     unusableFiles: options?.unusableFiles,
   })
@@ -341,24 +311,13 @@ async function writeComment(
   const preparedAttachments = input.attachments?.length
     ? await prepareAttachments(input.attachments, sender, null)
     : null
-  const finishInsert = async (tx: Transaction, inserted: PostComment): Promise<PostComment> => {
-    await options?.receipt?.remember?.(tx, inserted.id)
-    // Include held comments so the author follows the thread after approval.
-    // A retry with a saved receipt skips this step, so commit both together.
-    if (!options?.skipDispatch && author.principalId) {
-      await subscribeToPost(author.principalId, input.postId, 'comment', { tx })
-    }
-    const result = preparedAttachments
+  const withAttachments = async (tx: Transaction, inserted: PostComment): Promise<PostComment> =>
+    preparedAttachments
       ? {
           ...inserted,
           attachments: await attachFilesToComment(tx, preparedAttachments, inserted.id),
         }
       : inserted
-    // Both transactions return here. If COMMIT succeeds but its reply is
-    // lost, the saved comment still needs these images.
-    inline.uploadedKeys.length = 0
-    return result
-  }
 
   try {
     const newStatus = statusMove?.[0]
@@ -414,7 +373,7 @@ async function writeComment(
         }
 
         if (takesHold) taken.held = await takeHeldStatusNotice(post.id, tx)
-        return finishInsert(tx, insertedComment)
+        return withAttachments(tx, insertedComment)
       })
 
       comment = result
@@ -474,7 +433,7 @@ async function writeComment(
         }
 
         if (takesHold) taken.held = await takeHeldStatusNotice(post.id, tx)
-        return finishInsert(tx, insertedComment)
+        return withAttachments(tx, insertedComment)
       })
 
       comment = result
@@ -508,6 +467,14 @@ async function writeComment(
         previouslyPublished: false,
       },
     })
+  }
+
+  // Auto-subscribe commenter to the post even when held, so they follow the
+  // thread once approved. Mirrors post.service.ts, which subscribes authors
+  // of held posts. The approval or rejection notice itself reaches the
+  // commenter from the comment.approved / comment.rejected events.
+  if (!options?.skipDispatch && author.principalId) {
+    await subscribeToPost(author.principalId, input.postId, 'comment')
   }
 
   // External dispatch (webhooks, Slack, @-mention emails) is deferred until

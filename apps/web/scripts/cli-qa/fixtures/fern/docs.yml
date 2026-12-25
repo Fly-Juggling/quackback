@@ -1,9 +1,0 @@
-instances: []
-title: Workspace
-navigation:
-  - section: Get started
-    contents:
-      - page: Fern start
-        path: pages/start.mdx
-      - page: Fern details
-        path: pages/details.mdx

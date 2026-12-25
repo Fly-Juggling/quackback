@@ -5,12 +5,7 @@
  */
 
 import { throwIfAttachmentRefusal } from '@/lib/shared/files/attachment-refusal'
-import {
-  useMutation,
-  useQueryClient,
-  type InfiniteData,
-  type MutationKey,
-} from '@tanstack/react-query'
+import { useMutation, useQueryClient, type InfiniteData } from '@tanstack/react-query'
 import {
   changePostStatusFn,
   changePostBoardFn,
@@ -392,14 +387,10 @@ export function useUpdatePostTags() {
 // Update Post Mutation (for edit dialog)
 // ============================================================================
 
-export function useUpdatePost({
-  optimisticDetail = true,
-  mutationKey,
-}: { optimisticDetail?: boolean; mutationKey?: MutationKey } = {}) {
+export function useUpdatePost() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationKey,
     mutationFn: async ({
       postId,
       title,
@@ -422,9 +413,7 @@ export function useUpdatePost({
       await queryClient.cancelQueries({ queryKey: inboxKeys.detail(postId) })
       await queryClient.cancelQueries({ queryKey: inboxKeys.lists() })
 
-      const previousDetail = optimisticDetail
-        ? queryClient.getQueryData<PostDetails>(inboxKeys.detail(postId))
-        : undefined
+      const previousDetail = queryClient.getQueryData<PostDetails>(inboxKeys.detail(postId))
       const previousLists = queryClient.getQueriesData<InfiniteData<InboxPostListResult>>({
         queryKey: inboxKeys.lists(),
       })

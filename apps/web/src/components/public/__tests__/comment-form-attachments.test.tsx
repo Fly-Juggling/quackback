@@ -34,7 +34,7 @@ vi.mock('@tanstack/react-router', () => ({
     return opts?.select ? opts.select(context as never) : context
   },
 }))
-vi.mock('@/components/shared/files/use-file-viewer', () => ({
+vi.mock('@/components/shared/files/file-viewer-context', () => ({
   useFileViewer: () => ({ open: vi.fn() }),
 }))
 vi.mock('@/lib/client/hooks/use-file-upload', () => {

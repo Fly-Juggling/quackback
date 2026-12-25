@@ -73,14 +73,7 @@ import {
   type SliceCase,
 } from './harness'
 import { TICKETS_CASES, TICKETS_SLICE } from './tickets.slice'
-import {
-  actAs,
-  seedWorkspace,
-  SIGNED_OUT,
-  TICKET_SCOPES,
-  type Caller,
-  type Workspace,
-} from './world'
+import { actAs, seedWorkspace, SIGNED_OUT, type Caller, type Workspace } from './world'
 
 const scanned = scannedEntryPoints(TICKETS_SLICE)
 const requirements = scannedRequirements(TICKETS_SLICE)
@@ -108,7 +101,7 @@ afterAll(async () => {
 interface Presented {
   label: string
   session: Caller
-  /** Scopes of the key made for a route call. Undefined is a legacy key with the shared scopes. */
+  /** Scopes of the key made for a route call. Undefined is a key that holds every scope. */
   keyScopes?: readonly ApiKeyScope[]
 }
 
@@ -186,11 +179,7 @@ describe('tickets slice: who may call what', () => {
   it('admits the allowed caller with the input of each case', async () => {
     const problems: string[] = []
     for (const { key, case: c, requirement, entry } of covered()) {
-      const who = {
-        label: 'allowed',
-        session: allowedCallerIn(ws, requirement),
-        keyScopes: TICKET_SCOPES,
-      }
+      const who = { label: 'allowed', session: allowedCallerIn(ws, requirement) }
       for (const input of [c.input, ...Object.values(c.variants ?? {})]) {
         const built = await buildInput(ws, input)
         const problem = notAdmitted(c, await call(entry, built.input, who), built)
@@ -208,7 +197,6 @@ describe('tickets slice: who may call what', () => {
         const who = {
           label: `all but ${permission}`,
           session: await ws.teammateLacking(permission),
-          keyScopes: TICKET_SCOPES,
         }
         const outcome = await call(entry, await input(ws), who)
         lacked.add(permission)
@@ -235,11 +223,7 @@ describe('tickets slice: who may call what', () => {
         problems.push(`no entry point in the slice asks for something other than ${permission}`)
         continue
       }
-      const who = {
-        label: `all but ${permission}`,
-        session: await ws.teammateLacking(permission),
-        keyScopes: TICKET_SCOPES,
-      }
+      const who = { label: `all but ${permission}`, session: await ws.teammateLacking(permission) }
       const outcome = await call(elsewhere.entry, await elsewhere.case.input(ws), who)
       if (outcome.ended === 'refused' || outcome.ended === 'failed') {
         problems.push(`${elsewhere.key}: ${who.label} got "${describeOutcome(outcome)}"`)

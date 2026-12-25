@@ -156,9 +156,6 @@ export const ComposerAiActions = memo(function ComposerAiActions({
     () => ''
   )
   const visibleUndo = undo?.mode === activeMode ? undo : null
-  const improveLabel = intl.formatMessage(
-    transforming ? COMPOSER_WORDS.improving : COMPOSER_WORDS.improve
-  )
 
   return (
     <>
@@ -258,14 +255,13 @@ export const ComposerAiActions = memo(function ComposerAiActions({
             variant="ghost"
             size="sm"
             disabled={transforming || !hasDraftText}
-            className="@max-[21rem]/note-tools:gap-0.5 @max-[21rem]/note-tools:px-1.5 @max-[18rem]/reply-tools:gap-0.5 @max-[18rem]/reply-tools:px-1.5"
             title={
               !hasDraftText
                 ? intl.formatMessage({
                     id: 'admin.inbox.composerAiActions.writeDraftFirst',
                     defaultMessage: 'Write a draft first',
                   })
-                : improveLabel
+                : undefined
             }
           >
             {transforming ? (
@@ -273,9 +269,7 @@ export const ComposerAiActions = memo(function ComposerAiActions({
             ) : (
               <SparklesIcon className="size-4" />
             )}
-            <span className="@max-[21rem]/note-tools:sr-only @max-[18rem]/reply-tools:sr-only">
-              {improveLabel}
-            </span>
+            {intl.formatMessage(transforming ? COMPOSER_WORDS.improving : COMPOSER_WORDS.improve)}
             {!transforming && <ChevronDownIcon className="size-3.5" />}
           </Button>
         </DropdownMenuTrigger>

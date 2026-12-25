@@ -55,7 +55,7 @@ async function keyByName(name: string) {
 }
 
 test(
-  'API-K-01 a teammate explicitly chooses access and keeps the default expiry',
+  'API-K-01 a teammate creates a personal key with the defaults',
   { tag: '@core' },
   async ({ browser, playwright, baseURL, marker, newTeammate }) => {
     const mate = await newTeammate({ roleKey: 'contributor' })
@@ -72,30 +72,8 @@ test(
       'aria-checked',
       'true'
     )
-    const create = dialog.getByRole('button', { name: 'Create key' })
-    const choose = dialog.getByText('Choose at least one thing to allow.')
-    await expect(choose).toBeVisible()
-    await expect(create).toBeDisabled()
-    await expect(dialog.locator('button[aria-pressed="true"]')).toHaveCount(0)
-    await expect(dialog.getByRole('button', { name: /Plan & billing/ })).toHaveCount(0)
-
-    // This teammate explicitly delegates every standard scope. Personal-only
-    // grants must stay out of both the stored key and its creation event.
-    for (const grant of [
-      'Feedback: Read and write',
-      'Changelog: Write',
-      'Help Center: Read and write',
-      'Conversations: Read and write',
-      'Settings: Read and write',
-    ]) {
-      const chip = dialog.getByRole('button', { name: grant, exact: true })
-      await chip.click()
-      await expect(chip).toHaveAttribute('aria-pressed', 'true')
-    }
-    await expect(choose).toHaveCount(0)
-    await expect(create).toBeEnabled()
     const before = Date.now()
-    await create.click()
+    await dialog.getByRole('button', { name: 'Create key' }).click()
     await expect(
       page.getByRole('dialog').getByText(`Your API key ${marker} is ready.`)
     ).toBeVisible({

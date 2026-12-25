@@ -9,7 +9,7 @@
  * - DEFAULT-PER-CATEGORY: exactly one live default per category (the partial
  *   unique index `ticket_types_one_default_per_category_uq`). Setting a new
  *   default unsettles the old one ATOMICALLY (one transaction). Unsetting the
- *   default or moving it to a new category requires a replacement first, so the
+ *   only default directly is refused — promote another type instead, so the
  *   create-dialog preselection and convert_to_ticket fallback always resolve.
  * - CATEGORY LOCK: a type's category can't change once tickets reference it
  *   (recategorizing would silently rewrite behavior on ticket history). The
@@ -37,7 +37,6 @@ import {
   sql,
   ticketTypes,
   tickets,
-  type Database,
   type TicketTypeEntity,
   type Transaction,
 } from '@/lib/server/db'
@@ -45,12 +44,7 @@ import type { TicketTypeId } from '@quackback/ids'
 import { TICKET_TYPES, type TicketType } from '@/lib/shared/db-types'
 import { ticketFormSchema, type TicketFormField, type TicketTypeDTO } from '@/lib/shared/tickets'
 import { TAXONOMY_DEFAULT_COLOR } from '@/lib/shared/schemas/taxonomy'
-import {
-  assertHexColor,
-  assertTrimmedName,
-  isUniqueViolation,
-  nextPosition,
-} from '@/lib/server/utils'
+import { assertHexColor, assertTrimmedName, nextPosition } from '@/lib/server/utils'
 import { NotFoundError, ValidationError, ConflictError, ForbiddenError } from '@/lib/shared/errors'
 import { logger } from '@/lib/server/logger'
 import { uniqueUnderscoreSlug } from './unique-slug'
@@ -197,11 +191,8 @@ export async function resolveCategoryDefaultType(
 
 /** How many live tickets reference the type — drives the category lock and
  *  the editor's "N tickets use this type" notice. */
-export async function countTicketsUsingType(
-  id: TicketTypeId,
-  executor: Database | Transaction = db
-): Promise<number> {
-  const [{ count }] = await executor
+export async function countTicketsUsingType(id: TicketTypeId): Promise<number> {
+  const [{ count }] = await db
     .select({ count: sql<number>`count(*)::int` })
     .from(tickets)
     .where(and(eq(tickets.ticketTypeId, id), isNull(tickets.deletedAt)))
@@ -281,27 +272,11 @@ export async function createTicketType(input: CreateTicketTypeInput): Promise<Ti
       return created
     })
   } catch (error) {
-    throwTicketTypeError(error, slug)
-  }
-}
-
-function throwTicketTypeError(error: unknown, slug?: string): never {
-  if (!isUniqueViolation(error)) throw error
-  const pg = ((error as { cause?: unknown }).cause ?? error) as {
-    constraint_name?: string
-    constraint?: string
-  }
-  const constraint = pg.constraint_name ?? pg.constraint
-  if (constraint === 'ticket_types_slug_unique' && slug !== undefined) {
+    if (error instanceof ValidationError) throw error
+    // The slug unique index is the only constraint a concurrent create can trip
+    // (the default swap above pre-clears the partial one).
     throw new ConflictError('DUPLICATE_SLUG', `A ticket type with slug '${slug}' already exists`)
   }
-  if (constraint === 'ticket_types_one_default_per_category_uq') {
-    throw new ConflictError(
-      'TICKET_TYPE_DEFAULT_CHANGED',
-      'The default changed. Reload the ticket types and try again.'
-    )
-  }
-  throw error
 }
 
 export async function updateTicketType(
@@ -309,27 +284,9 @@ export async function updateTicketType(
   patch: UpdateTicketTypeInput
 ): Promise<TicketTypeEntity> {
   log.debug({ ticket_type_id: id }, 'update ticket type')
-  try {
-    return await db.transaction((tx) => applyTicketTypeUpdate(tx, id, patch))
-  } catch (error) {
-    throwTicketTypeError(error, patch.slug)
-  }
-}
-
-async function applyTicketTypeUpdate(
-  tx: Transaction,
-  id: TicketTypeId,
-  patch: UpdateTicketTypeInput
-): Promise<TicketTypeEntity> {
-  // A concurrent promotion or move must not change the default we checked.
-  const [existing] = await tx
-    .select()
-    .from(ticketTypes)
-    .where(and(eq(ticketTypes.id, id), isNull(ticketTypes.deletedAt)))
-    // When category is present, wait for ticket inserts before any usage check.
-    // This lock also applies to an unchanged category. Other edits take a weaker
-    // lock here. A slug change can still wait when updating the unique key.
-    .for(patch.category === undefined ? 'no key update' : 'update')
+  const existing = await db.query.ticketTypes.findFirst({
+    where: and(eq(ticketTypes.id, id), isNull(ticketTypes.deletedAt)),
+  })
   if (!existing) throw new NotFoundError('TICKET_TYPE_NOT_FOUND', `Ticket type ${id} not found`)
 
   const updateData: Partial<TicketTypeEntity> = {}
@@ -346,17 +303,11 @@ async function applyTicketTypeUpdate(
   // show exactly what pins it.
   if (patch.category !== undefined && patch.category !== existing.category) {
     validateCategory(patch.category)
-    const usage = await countTicketsUsingType(id, tx)
+    const usage = await countTicketsUsingType(id)
     if (usage > 0) {
       throw new ForbiddenError(
         'TICKET_TYPE_CATEGORY_LOCKED',
         `Cannot change category: ${usage} ticket(s) use this type. Archive it and create a new type instead.`
-      )
-    }
-    if (existing.isDefault) {
-      throw new ForbiddenError(
-        'CANNOT_UNSET_DEFAULT',
-        'Set another type as the default for this category before moving this type.'
       )
     }
     updateData.category = patch.category
@@ -373,19 +324,39 @@ async function applyTicketTypeUpdate(
     )
   }
 
-  if (patch.isDefault === true && !existing.isDefault) {
-    await unsettleCategoryDefault(tx, updateData.category ?? existing.category)
-    updateData.isDefault = true
+  try {
+    return await db.transaction(async (tx) => {
+      if (patch.isDefault === true && !existing.isDefault) {
+        // The atomic default swap (see createTicketType).
+        await unsettleCategoryDefault(tx, existing.category)
+        updateData.isDefault = true
+      }
+      const [updated] = await tx
+        .update(ticketTypes)
+        .set(updateData)
+        .where(and(eq(ticketTypes.id, id), isNull(ticketTypes.deletedAt)))
+        .returning()
+      if (!updated) {
+        throw new NotFoundError('TICKET_TYPE_NOT_FOUND', `Ticket type ${id} not found`)
+      }
+      return updated
+    })
+  } catch (error) {
+    if (
+      error instanceof NotFoundError ||
+      error instanceof ValidationError ||
+      error instanceof ForbiddenError
+    ) {
+      throw error
+    }
+    if (patch.slug !== undefined) {
+      throw new ConflictError(
+        'DUPLICATE_SLUG',
+        `A ticket type with slug '${patch.slug}' already exists`
+      )
+    }
+    throw error
   }
-  // Repeating the current category or default can leave no columns to update.
-  if (Object.keys(updateData).length === 0) return existing
-  const [updated] = await tx
-    .update(ticketTypes)
-    .set(updateData)
-    .where(and(eq(ticketTypes.id, id), isNull(ticketTypes.deletedAt)))
-    .returning()
-  if (!updated) throw new NotFoundError('TICKET_TYPE_NOT_FOUND', `Ticket type ${id} not found`)
-  return updated
 }
 
 /**
@@ -438,8 +409,6 @@ export async function restoreTicketType(id: TicketTypeId): Promise<TicketTypeEnt
     .set({ deletedAt: null, isDefault: restoreAsDefault })
     .where(and(eq(ticketTypes.id, id), sql`${ticketTypes.deletedAt} IS NOT NULL`))
     .returning()
-    // A promotion can win between the live-default check and this write.
-    .catch((error: unknown) => throwTicketTypeError(error))
   if (!updated)
     throw new NotFoundError('TICKET_TYPE_NOT_FOUND', `Archived ticket type ${id} not found`)
   return updated
@@ -462,20 +431,16 @@ export interface ResolvedTicketType {
  * rejected rather than silently reconciled. No type = the legacy typeless
  * path: the explicit category (or the column default) stands.
  */
-export async function resolveTicketTypeForCreate(
-  input: { ticketTypeId?: TicketTypeId | null; category?: TicketType },
-  tx?: Transaction
-): Promise<ResolvedTicketType> {
+export async function resolveTicketTypeForCreate(input: {
+  ticketTypeId?: TicketTypeId | null
+  category?: TicketType
+}): Promise<ResolvedTicketType> {
   if (!input.ticketTypeId) {
     return { category: input.category ?? 'customer', ticketTypeId: null }
   }
-  const query = (tx ?? db)
-    .select({ id: ticketTypes.id, name: ticketTypes.name, category: ticketTypes.category })
-    .from(ticketTypes)
-    .where(and(eq(ticketTypes.id, input.ticketTypeId), isNull(ticketTypes.deletedAt)))
-  // Take the ticket's foreign key lock before reading the category. It waits
-  // for moves (FOR UPDATE), but lets other ticket creations proceed in parallel.
-  const [type] = await (tx ? query.for('key share') : query)
+  const type = await db.query.ticketTypes.findFirst({
+    where: and(eq(ticketTypes.id, input.ticketTypeId), isNull(ticketTypes.deletedAt)),
+  })
   if (!type) {
     throw new NotFoundError('TICKET_TYPE_NOT_FOUND', `Ticket type ${input.ticketTypeId} not found`)
   }

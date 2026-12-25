@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { renderInEnglish } from '@/test/english-intl'
 import { ENGLISH_INTL } from '@/components/ui/use-optional-intl'
@@ -58,14 +58,6 @@ function show(trackers = [azure], canEdit = true) {
   return props
 }
 const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }))
-async function openDialog(name: string) {
-  await click(name)
-  // Wait for the real lazy import before querying the dialog's controls.
-  await act(async () => {
-    await import('../linked-item-dialog')
-  })
-}
-
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
@@ -73,7 +65,7 @@ afterEach(() => {
 describe('linked items', () => {
   it('uses the selected tracker noun and keeps the chosen destination bound to create', async () => {
     const props = show([github, azure])
-    await openDialog('Create or link item')
+    await click('Create or link item')
     await click('Azure DevOps')
     const title = screen.getByRole('textbox', { name: 'Work item title' })
     expect((title as HTMLInputElement).value).toBe('Export calendar')
@@ -91,7 +83,7 @@ describe('linked items', () => {
   })
   it('selects a single tracker and uses a stable remote ID from search', async () => {
     const props = show()
-    await openDialog('Create or link work item')
+    await click('Create or link work item')
     await click('Existing work item')
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search Azure DevOps work items' }), {
       target: { value: 'calendar' },
@@ -109,7 +101,7 @@ describe('linked items', () => {
   it('allows a typed key when search is temporarily unavailable', async () => {
     const props = show()
     props.onSearch.mockRejectedValueOnce(new Error('offline'))
-    await openDialog('Create or link work item')
+    await click('Create or link work item')
     await click('Existing work item')
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'AB#523' } })
     await waitFor(() => expect(props.onSearch).toHaveBeenCalledOnce())
@@ -120,7 +112,7 @@ describe('linked items', () => {
   })
   it('accepts a pasted URL without waiting for search', async () => {
     const props = show()
-    await openDialog('Create or link work item')
+    await click('Create or link work item')
     await click('Existing work item')
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: link.externalUrl } })
     await click('Link work item')

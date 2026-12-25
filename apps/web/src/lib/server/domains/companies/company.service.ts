@@ -15,6 +15,7 @@ import {
   and,
   asc,
   inArray,
+  isNull,
   sql,
   companies,
   principal,
@@ -25,9 +26,6 @@ import {
   tickets,
 } from '@/lib/server/db'
 import { toUuid, type PrincipalId, type SegmentId, type UserTagId } from '@quackback/ids'
-import type { Actor } from '@/lib/server/policy/types'
-import { conversationFilter } from '@/lib/server/policy/conversations'
-import { ticketFilter } from '@/lib/server/policy/tickets'
 import { emitBestEffort } from '@/lib/server/events/emit'
 import { companyCreated, companyDeleted } from '@/lib/server/events/catalogue'
 import { NotFoundError, ValidationError, ConflictError } from '@/lib/shared/errors'
@@ -457,25 +455,18 @@ export async function listMembers(companyId: CompanyId): Promise<CompanyMember[]
 }
 
 /** Activity rollup counts: member conversations + tickets linked to the company. */
-export async function getActivityCounts(
-  companyId: CompanyId,
-  actor: Actor
-): Promise<CompanyActivityCounts> {
+export async function getActivityCounts(companyId: CompanyId): Promise<CompanyActivityCounts> {
   const [conv] = await db
     .select({ count: sql<number>`count(*)::int` })
     .from(conversations)
     .innerJoin(principal, eq(principal.id, conversations.visitorPrincipalId))
-    .where(
-      and(
-        eq(principal.companyId, companyId),
-        conversationFilter(actor),
-        notTestConversation(conversations.id)
-      )
-    )
+    .where(and(eq(principal.companyId, companyId), notTestConversation(conversations.id)))
   const [tick] = await db
     .select({ count: sql<number>`count(*)::int` })
     .from(tickets)
-    .where(and(eq(tickets.companyId, companyId), ticketFilter(actor), notTestTicket(tickets.id)))
+    .where(
+      and(eq(tickets.companyId, companyId), isNull(tickets.deletedAt), notTestTicket(tickets.id))
+    )
   return { conversations: conv?.count ?? 0, tickets: tick?.count ?? 0 }
 }
 

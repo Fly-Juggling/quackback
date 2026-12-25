@@ -154,7 +154,7 @@ describe('WorkflowsManager class list', () => {
 
     expect(await screen.findByText('Customer-facing')).toBeTruthy()
     expect(screen.getByText('Background')).toBeTruthy()
-    expect(screen.queryByText(/drafts do not run/i)).toBeNull()
+    expect(screen.getByText('Priority when live · drafts do not run')).toBeTruthy()
     const ranks = await screen.findAllByTestId('first-match-rank')
     expect(ranks.map((el) => el.textContent)).toEqual(['1', '2', '3'])
     expect(screen.queryByLabelText('Reorder Nightly sweep')).toBeNull()
@@ -166,41 +166,8 @@ describe('WorkflowsManager class list', () => {
     renderManager()
 
     for (const wf of GROUP) {
-      const handle = await screen.findByLabelText(`Reorder ${wf.name}`)
-      expect(handle.getAttribute('title')).toBe(
-        'Drag to reorder. Only the first matching live workflow runs.'
-      )
+      expect(await screen.findByLabelText(`Reorder ${wf.name}`)).toBeTruthy()
     }
-  })
-
-  it('lets authors order competing assignments without ranking unrelated background work', async () => {
-    const routing = (id: string, triggerType = 'conversation.created') =>
-      workflow(id, id, {
-        class: 'background',
-        triggerType,
-        graph: {
-          nodes: [
-            { id: 'trigger', type: 'trigger' },
-            { id: 'assign', type: 'action', action: { type: 'assign_team', teamId: 'team_1' } },
-          ],
-          edges: [{ from: 'trigger', to: 'assign' }],
-        },
-      })
-    hoisted.listWorkflowsFn.mockResolvedValue([
-      routing('Billing'),
-      workflow('tag', 'Add tag', { class: 'background' }),
-      routing('Priority'),
-      routing('Other', 'message.created'),
-    ])
-    hoisted.workflowEffectivenessFn.mockResolvedValue([])
-    renderManager()
-    const handles = await screen.findAllByTestId('assignment-order')
-    expect(handles.map((handle) => handle.getAttribute('aria-label'))).toEqual([
-      'Reorder Billing',
-      'Reorder Priority',
-    ])
-    expect(handles[0]?.title).toBe('Drag to reorder. The first eligible assignment wins.')
-    expect(screen.queryByTestId('first-match-rank')).toBeNull()
   })
 
   it('cannot reorder a filtered list, where the visible order is a subset', async () => {
@@ -212,7 +179,7 @@ describe('WorkflowsManager class list', () => {
     const handle = await screen.findByLabelText('Reorder Billing triage')
     expect(handle.getAttribute('disabled')).not.toBeNull()
     expect(screen.queryByLabelText('Reorder Welcome tour')).toBeNull()
-    expect(handle.getAttribute('title')).toBe('Clear the filters to reorder')
+    expect(screen.queryByText('Priority when live · drafts do not run')).toBeNull()
   })
 
   it('offers no handle where there is no order to set', async () => {
@@ -220,7 +187,7 @@ describe('WorkflowsManager class list', () => {
     hoisted.workflowEffectivenessFn.mockResolvedValue([])
     renderManager()
 
-    await screen.findByRole('button', { name: 'Welcome tour' })
+    await screen.findByText('Welcome tour')
     expect(screen.queryByLabelText('Reorder Welcome tour')).toBeNull()
     expect(screen.getByTestId('first-match-rank').textContent).toBe('1')
   })
@@ -232,13 +199,13 @@ describe('WorkflowsManager class list', () => {
     hoisted.workflowEffectivenessFn.mockResolvedValue([])
     renderManager()
 
-    expect(await screen.findByRole('button', { name: 'Nightly sweep' })).toBeTruthy()
+    expect(await screen.findByText('Nightly sweep')).toBeTruthy()
     expect(screen.queryByText('Customer-facing')).toBeNull()
     expect(screen.getByText('Background')).toBeTruthy()
-    expect(screen.queryByTestId('first-match-rank')).toBeNull()
+    expect(screen.queryByText('Priority when live · drafts do not run')).toBeNull()
   })
 
-  it('counts the unfinished rule and excludes an explicit Otherwise fallback', async () => {
+  it('badges a branch with unset options as needs setup', async () => {
     let tree = newTree()
     const branch = createStep(tree, 'branch', ENGLISH)
     tree = insertStepAt(tree, ROOT_LOCATION, 0, branch)
@@ -251,7 +218,7 @@ describe('WorkflowsManager class list', () => {
     hoisted.workflowEffectivenessFn.mockResolvedValue([])
     renderManager()
 
-    expect(await screen.findByText('Needs setup · 1 branch option')).toBeTruthy()
+    expect(await screen.findByText('Needs setup · 2 branch options')).toBeTruthy()
   })
 })
 

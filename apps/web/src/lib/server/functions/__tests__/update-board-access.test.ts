@@ -87,16 +87,13 @@ function matchBoard(b: BoardRow, c: BoardCondition): boolean {
 
 vi.mock('@/lib/server/db', () => ({
   db: {
-    transaction<T>(fn: (tx: unknown) => Promise<T>) {
-      return fn(this)
+    query: {
+      boards: {
+        findFirst: vi.fn(async (args: { where: BoardCondition }) =>
+          state.boards.find((b) => matchBoard(b, args.where))
+        ),
+      },
     },
-    select: () => ({
-      from: () => ({
-        where: (cond: BoardCondition) => ({
-          for: async () => state.boards.filter((b) => matchBoard(b, cond)),
-        }),
-      }),
-    }),
     update: vi.fn(() => ({
       set: vi.fn((patch: Partial<BoardRow>) => ({
         where: vi.fn(async (cond: BoardCondition) => {
@@ -112,20 +109,20 @@ vi.mock('@/lib/server/db', () => ({
     id: { __col: 'id' } satisfies BoardsColumn,
   },
   settings: {},
-  and: (cond: BoardCondition) => cond,
-  isNull: vi.fn(),
-  eq: vi.fn((col: BoardsColumn, val: string): BoardCondition => ({
-    kind: 'eq',
-    col: col.__col,
-    val,
-  })),
+  eq: vi.fn(
+    (col: BoardsColumn, val: string): BoardCondition => ({
+      kind: 'eq',
+      col: col.__col,
+      val,
+    })
+  ),
   // Real constants from db re-export — keep in sync with the schema-level enum.
   ACCESS_TIERS: ['anonymous', 'authenticated', 'segments', 'team'] as const,
   ACCESS_TIER_RANK: { anonymous: 0, authenticated: 1, segments: 2, team: 3 } as const,
 }))
 
 vi.mock('@/lib/server/audit/log', () => ({
-  recordAuditEventInTransaction: vi.fn(async (_tx: unknown, e: Record<string, unknown>) => {
+  recordAuditEvent: vi.fn(async (e: Record<string, unknown>) => {
     state.auditEvents.push(e)
   }),
   actorFromAuth: vi.fn(

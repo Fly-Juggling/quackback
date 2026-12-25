@@ -165,8 +165,7 @@ describe('setConversationAttributeValueFn — conversation target', () => {
       { conversationId },
       'plan',
       'pro',
-      'teammate',
-      { principalId: AUTH.principal.id }
+      'teammate'
     )
   })
 
@@ -196,8 +195,7 @@ describe('setConversationAttributeValueFn — ticket target', () => {
       { ticketId },
       'plan',
       'enterprise',
-      'teammate',
-      { principalId: AUTH.principal.id }
+      'teammate'
     )
   })
 
@@ -237,8 +235,7 @@ describe('setConversationAttributeValueFn — ticket target', () => {
       { ticketId },
       'plan',
       'enterprise',
-      'teammate',
-      { principalId: AUTH.principal.id }
+      'teammate'
     )
   })
 })

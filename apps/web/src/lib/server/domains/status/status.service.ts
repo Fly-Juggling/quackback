@@ -13,6 +13,7 @@ import {
   asc,
   ilike,
   inArray,
+  lt,
   lte,
   or,
   sql,
@@ -33,7 +34,6 @@ import {
   type PrincipalId,
 } from '@quackback/ids'
 import { NotFoundError, ValidationError } from '@/lib/shared/errors'
-import { earlierRows } from '@/lib/server/pagination'
 import { logger } from '@/lib/server/logger'
 import { buildEventActor, type EventActor } from '@/lib/server/events/dispatch'
 import type { EventData } from '@/lib/server/events/types'
@@ -94,16 +94,6 @@ function validateBody(body: string): string {
 const LIFECYCLE_STATUSES: Record<'incident' | 'maintenance', readonly string[]> = {
   incident: ['investigating', 'identified', 'monitoring', 'resolved'],
   maintenance: ['scheduled', 'in_progress', 'verifying', 'completed'],
-}
-
-/** Whether a follow-up moves an incident further towards resolution. */
-export function advancesIncidentStatus(
-  from: StatusIncidentRow['status'],
-  to: PostIncidentUpdateInput['status']
-) {
-  const order = LIFECYCLE_STATUSES.incident
-  const start = order.indexOf(from)
-  return start >= 0 && order.indexOf(to) > start
 }
 
 const TERMINAL_STATUS: Record<'incident' | 'maintenance', string> = {
@@ -195,16 +185,6 @@ const DELETED_SERVICE_MESSAGE = 'An affected service has been deleted. Choose th
 
 /** Refuses ids that never named a service: a caller's mistake, not a
  *  service deleted since the editor loaded. */
-async function requireTemplate(tx: Transaction, id?: StatusIncidentTemplateId | null) {
-  if (!id) return
-  const [row] = await tx
-    .select({ id: statusIncidentTemplates.id })
-    .from(statusIncidentTemplates)
-    .where(eq(statusIncidentTemplates.id, id))
-    .for('key share')
-  if (!row) throw new NotFoundError('STATUS_TEMPLATE_NOT_FOUND', 'Incident template not found')
-}
-
 async function assertKnownComponents(ids: StatusComponentId[], executor: Executor): Promise<void> {
   if (ids.length === 0) return
   const rows = await executor
@@ -345,7 +325,6 @@ export async function createIncident(
   // can't leave a published incident with no timeline or no services.
   const incident = await retryOnDeadlock(() =>
     db.transaction(async (tx) => {
-      await requireTemplate(tx, input.templateId)
       const requested = input.affectedComponents.map((c) => c.componentId)
       const live = await liveComponentIds(requested, tx)
       const notLive = requested.filter((id) => !live.has(id))
@@ -832,19 +811,9 @@ export async function applyIncidentUpdate(
   author: { principalId: PrincipalId | null },
   actor: EventActor
 ) {
-  const existing = await lockIncident(id, tx)
-  return updateLockedIncident(tx, existing, input, author, actor)
-}
-
-async function updateLockedIncident(
-  tx: Transaction,
-  existing: StatusIncidentRow,
-  input: PostIncidentUpdateInput,
-  author: { principalId: PrincipalId | null },
-  actor: EventActor
-) {
-  const { id } = existing
   const { body } = input
+  const existing = await lockIncident(id, tx)
+
   const wasTerminal = existing.status === TERMINAL_STATUS[existing.kind]
   const becomesTerminal = input.status === TERMINAL_STATUS[existing.kind]
   // Moving a resolved incident or completed window back to an earlier
@@ -950,7 +919,6 @@ async function updateLockedIncident(
     postedByPerson: postedByPerson(existing),
   })
 
-  await requireTemplate(tx, input.templateId)
   const [posted] = await tx
     .insert(statusIncidentUpdates)
     .values({
@@ -1028,39 +996,10 @@ async function updateLockedIncident(
   }
   return {
     existing,
-    updateId: posted.id,
     startsMaintenance,
     rearmsMaintenance: existing.kind === 'maintenance' && (reopens || unschedulesMaintenance),
     updateData,
   }
-}
-
-function checkedUpdate(current: StatusIncidentRow, input: PostIncidentUpdateInput) {
-  const body = validateBody(input.body)
-  assertStatusMatchesKind(current.kind, input.status)
-  if (current.backfilled) assertBackfillStaysResolved(current.kind, input.status, true)
-  return { ...input, body }
-}
-
-/** A workflow acts on an earlier transition. Check its precondition under
- * the same lock as human edits and commit the run receipt with the post. */
-export async function updateIncidentIfCurrent(
-  tx: Transaction,
-  id: StatusIncidentId,
-  input: PostIncidentUpdateInput,
-  actor: EventActor,
-  current: (row: StatusIncidentRow) => Promise<boolean>
-) {
-  const existing = await lockIncident(id, tx)
-  if (existing.kind !== 'incident' || !(await current(existing))) return null
-  const result = await updateLockedIncident(
-    tx,
-    existing,
-    checkedUpdate(existing, input),
-    { principalId: null },
-    actor
-  )
-  return result.updateId
 }
 
 export async function postIncidentUpdate(
@@ -1072,7 +1011,10 @@ export async function postIncidentUpdate(
   // A row's kind and whether it was backfilled never change, so the input is
   // checked against them before the transaction opens. Everything else is
   // decided from the row as locked inside it.
-  const checked = checkedUpdate(await requireIncident(id), input)
+  const current = await requireIncident(id)
+  const body = validateBody(input.body)
+  assertStatusMatchesKind(current.kind, input.status)
+  if (current.backfilled) assertBackfillStaysResolved(current.kind, input.status, true)
 
   const actor: EventActor = author.principalId
     ? buildEventActor({ principalId: author.principalId })
@@ -1085,7 +1027,7 @@ export async function postIncidentUpdate(
   // leave an incident marked resolved while some of its services were never
   // restored, or a status that moved with no event to say so.
   const { existing, startsMaintenance, rearmsMaintenance, updateData } = await retryOnDeadlock(() =>
-    db.transaction((tx) => applyIncidentUpdate(tx, id, checked, author, actor))
+    db.transaction((tx) => applyIncidentUpdate(tx, id, { ...input, body }, author, actor))
   )
 
   if (startsMaintenance) {
@@ -1209,19 +1151,10 @@ async function requireIncident(id: StatusIncidentId) {
 export async function getStatusIncidentById(
   id: StatusIncidentId
 ): Promise<StatusIncidentWithDetails> {
-  const [detail] = await incidentDetails([await requireIncident(id)])
-  return detail
-}
+  const incident = await requireIncident(id)
 
-/** Read the team's service links and updates once for the entire page. */
-async function incidentDetails(
-  incidents: StatusIncidentRow[]
-): Promise<StatusIncidentWithDetails[]> {
-  if (!incidents.length) return []
-  const ids = incidents.map((incident) => incident.id)
   const links = await db
     .select({
-      incidentId: statusIncidentComponents.incidentId,
       componentId: statusIncidentComponents.componentId,
       componentStatus: statusIncidentComponents.componentStatus,
       name: statusComponents.name,
@@ -1231,16 +1164,16 @@ async function incidentDetails(
     .innerJoin(statusComponents, eq(statusIncidentComponents.componentId, statusComponents.id))
     // A deleted service is off the page and out of the picker; leaving it out
     // here keeps the editor from resubmitting it on every autosave.
-    .where(and(inArray(statusIncidentComponents.incidentId, ids), componentReadFilter('team')))
+    .where(and(eq(statusIncidentComponents.incidentId, id), componentReadFilter('team')))
     // Page order, so the editor and every reader list the services alike.
     .orderBy(asc(statusComponents.position), asc(statusComponents.id))
 
   const updates = await db.query.statusIncidentUpdates.findMany({
-    where: inArray(statusIncidentUpdates.incidentId, ids),
-    orderBy: [asc(statusIncidentUpdates.createdAt), asc(statusIncidentUpdates.id)],
+    where: eq(statusIncidentUpdates.incidentId, id),
+    orderBy: [asc(statusIncidentUpdates.createdAt)],
   })
 
-  const details = incidents.map((incident): StatusIncidentWithDetails => ({
+  return {
     id: incident.id,
     kind: incident.kind,
     title: incident.title,
@@ -1260,13 +1193,9 @@ async function incidentDetails(
     createdBy: incident.createdBy,
     createdAt: incident.createdAt,
     updatedAt: incident.updatedAt,
-    affectedComponents: [],
-    updates: [],
-  }))
-  const byId = new Map(details.map((detail) => [detail.id, detail]))
-  for (const { incidentId, ...link } of links) byId.get(incidentId)!.affectedComponents.push(link)
-  for (const update of updates) byId.get(update.incidentId)!.updates.push(update)
-  return details
+    affectedComponents: links,
+    updates,
+  }
 }
 
 /** Like getStatusIncidentById, but null for a deleted or unknown incident
@@ -1316,12 +1245,24 @@ export async function listStatusIncidents(
   if (cursor) {
     // The cursor walks the newest-first order only.
     if (order !== 'newest') throw new Error('listStatusIncidents pages only newest first')
-    const after = await earlierRows(statusIncidents, cursor, { strictCursor: false })
-    if (after) conditions.push(after)
+    const cursorRow = await db.query.statusIncidents.findFirst({
+      where: eq(statusIncidents.id, cursor as StatusIncidentId),
+      columns: { createdAt: true },
+    })
+    if (cursorRow) {
+      conditions.push(
+        or(
+          lt(statusIncidents.createdAt, cursorRow.createdAt),
+          and(
+            eq(statusIncidents.createdAt, cursorRow.createdAt),
+            lt(statusIncidents.id, cursor as StatusIncidentId)
+          )
+        )!
+      )
+    }
   }
 
   const rows = await db.query.statusIncidents.findMany({
-    columns: { id: true },
     where: and(...conditions),
     orderBy:
       order === 'soonest'
@@ -1332,21 +1273,11 @@ export async function listStatusIncidents(
 
   const hasMore = rows.length > limit
   const items = hasMore ? rows.slice(0, limit) : rows
-  // Recheck deletion at detail time and keep the cursor and order from
-  // the original page, even if a row disappeared between the two reads.
-  const live = items.length
-    ? await db.query.statusIncidents.findMany({
-        where: and(
-          inArray(
-            statusIncidents.id,
-            items.map((row) => row.id)
-          ),
-          isNull(statusIncidents.deletedAt)
-        ),
-      })
-    : []
-  const byId = new Map(live.map((row) => [row.id, row]))
-  const details = await incidentDetails(items.flatMap(({ id }) => byId.get(id) ?? []))
+  // A row deleted between the list read and its detail read is left out, not
+  // thrown on: the list is a moment's view either way.
+  const details = (await Promise.all(items.map((r) => findStatusIncidentById(r.id)))).filter(
+    (d): d is StatusIncidentWithDetails => d !== null
+  )
 
   return {
     items: details,

@@ -66,9 +66,7 @@ export async function listConversationsForExport(): Promise<ConversationExportRo
     with: {
       messages: {
         where: isNull(conversationMessages.deletedAt),
-        // The id breaks timestamp ties: it is time-ordered, so tied messages
-        // keep the order they were written in on every export.
-        orderBy: [asc(conversationMessages.createdAt), asc(conversationMessages.id)],
+        orderBy: asc(conversationMessages.createdAt),
         columns: { id: true, senderType: true, content: true, isInternal: true, createdAt: true },
       },
     },

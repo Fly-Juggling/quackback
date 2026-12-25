@@ -5,7 +5,7 @@
  * function so the two idioms cannot silently drift apart.
  */
 import { describe, it, expect } from 'vitest'
-import { bubbleClasses, bubbleContentTextClass } from '../message-bubble-parts'
+import { bubbleClasses, bubbleContentTextClass } from '../message-bubble'
 
 describe('bubbleClasses', () => {
   it('gives the self side the brand-primary fill', () => {

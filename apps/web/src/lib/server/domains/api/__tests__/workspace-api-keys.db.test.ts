@@ -180,14 +180,10 @@ describe.skipIf(!fixture.available)('workspace API keys (real Postgres)', () => 
     expect(new Set(auth.permissions)).toEqual(await rolePermissionKeys(roleId))
   })
 
-  it('keeps Owner permissions but cannot delegate personal-only access via a workspace key', async () => {
+  it('gives the Owner role the full Owner authority', async () => {
     const { token } = await seedWorkspaceKey(SYSTEM_ROLES.OWNER)
 
-    const auth = await withApiKeyAuth(bearer(token))
-    expect(auth.permissions.has(PERMISSIONS.MEMBER_MANAGE)).toBe(true)
-    await expect(
-      withApiKeyAuth(bearer(token), { permission: PERMISSIONS.MEMBER_MANAGE })
-    ).rejects.toThrow('write:access')
+    const auth = await withApiKeyAuth(bearer(token), { permission: PERMISSIONS.MEMBER_MANAGE })
     expect(auth.role).toBe('admin')
   })
 

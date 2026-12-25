@@ -7,7 +7,6 @@ import {
   badRequestResponse,
   handleDomainError,
 } from '@/lib/server/domains/api/responses'
-import { NotFoundError } from '@/lib/shared/errors'
 import { parseTypeId } from '@/lib/server/domains/api/validation'
 import { PERMISSIONS } from '@/lib/shared/permissions'
 import type { PostCommentId } from '@quackback/ids'
@@ -32,7 +31,7 @@ export const Route = createFileRoute('/api/v1/comments/$commentId')({
        */
       GET: async ({ request, params }) => {
         try {
-          const auth = await withApiKeyAuth(request, { permission: PERMISSIONS.POST_VIEW_PRIVATE })
+          await withApiKeyAuth(request, { permission: PERMISSIONS.POST_VIEW_PRIVATE })
 
           const commentId = parseTypeId<PostCommentId>(
             params.commentId,
@@ -43,8 +42,6 @@ export const Route = createFileRoute('/api/v1/comments/$commentId')({
           const { getCommentById } = await import('@/lib/server/domains/comments/comment.query')
 
           const comment = await getCommentById(commentId)
-          if (comment.isPrivate && !auth.permissions.has(PERMISSIONS.COMMENT_VIEW_PRIVATE))
-            throw new NotFoundError('COMMENT_NOT_FOUND', 'Comment not found')
 
           return successResponse({
             id: comment.id,

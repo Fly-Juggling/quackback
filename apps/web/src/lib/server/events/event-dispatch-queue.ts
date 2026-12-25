@@ -20,7 +20,8 @@ import { hydrateEvent, MAX_DEPTH, MAX_STRICT_RESOLVE_ATTEMPTS } from './outbox'
 import { registerAllResolvers, resolveTargets } from './resolvers'
 import { toLegacyEvent } from './to-legacy-event'
 import { recordNotifiedRecipientCount } from '@/lib/server/domains/status/status.notified-count'
-import { eventHookJobId } from './event-job-keys'
+import crypto from 'crypto'
+import type { HookTarget } from './hook-types'
 
 const log = logger.child({ component: 'event-dispatch' })
 
@@ -114,6 +115,14 @@ async function convertRelayOwnedBatch(
   })
 }
 
+function targetKey(target: HookTarget): string {
+  return crypto
+    .createHash('sha256')
+    .update(target.deliveryKey ?? JSON.stringify(target.target ?? null))
+    .digest('hex')
+    .slice(0, 24)
+}
+
 export interface EventDispatchDeps {
   resolve?: typeof resolveTargets
   enqueue?: typeof enqueueHookJobsWithIds
@@ -183,7 +192,7 @@ export async function runEventDispatch(
         const jobs = targets.map((t) => ({
           name: `${event.type}:${t.type}`,
           data: { hookType: t.type, event: legacy, target: t.target, config: t.config },
-          jobId: eventHookJobId(event.eventId, t),
+          jobId: `${event.eventId}:${t.type}:${targetKey(t)}`,
         }))
         await enqueue(jobs, { executor: tx })
       }

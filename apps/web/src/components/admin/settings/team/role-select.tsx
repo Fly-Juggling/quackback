@@ -11,9 +11,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { settingsQueries } from '@/lib/client/queries/settings'
-import { usePermissions } from '@/lib/client/hooks/use-root-context'
-import { PERMISSIONS, SYSTEM_ROLES } from '@/lib/shared/permissions'
-import { canGrantPreset } from '@/lib/shared/team-presets'
+import { SYSTEM_ROLES } from '@/lib/shared/permissions'
 import type { RoleChoice } from '@/components/admin/settings/team/add-people'
 
 /** System roles whose holders sit on the admin tier. */
@@ -41,19 +39,6 @@ export function useRoleChoice(value: string, held?: RoleChoice): RoleChoice {
   }
 }
 
-// Both forms and the row menu must guard submission as well as the option.
-export function useCanGrantRole(canGrantAdmin: boolean) {
-  const held = usePermissions()
-  const { data } = useQuery(settingsQueries.roles())
-  return (value: string) => {
-    if (value === 'admin' || value === 'member') return canGrantPreset(value, held, canGrantAdmin)
-    if (!held.has(PERMISSIONS.MEMBER_MANAGE)) return false
-    const role = data?.roles.find((r) => r.id === value)
-    if (!role || (role.isSystem && ADMIN_TIER_KEYS.has(role.key) && !canGrantAdmin)) return false
-    return role.permissionKeys.every((key) => held.has(key))
-  }
-}
-
 /** The select's value for a role the person holds. */
 export function roleValueOf(role: { role: 'admin' | 'member'; roleId?: string | null }): string {
   return role.roleId ?? role.role
@@ -70,14 +55,14 @@ export function RoleSelect({
   id,
   value,
   onValueChange,
-  canGrant,
+  canGrantAdmin,
   invalid,
   held,
 }: {
   id: string
   value: string
   onValueChange: (value: string) => void
-  canGrant: (value: string) => boolean
+  canGrantAdmin: boolean
   invalid?: boolean
   held?: RoleChoice
 }) {
@@ -90,7 +75,7 @@ export function RoleSelect({
   const heldId = held?.roleId
   const heldExtra =
     heldId && heldId !== supportLead?.id && !customRoles.some((r) => r.id === heldId) ? (
-      <SelectItem value={heldId} disabled={!canGrant(heldId)}>
+      <SelectItem value={heldId} disabled={held.role === 'admin' && !canGrantAdmin}>
         {data?.roles.find((r) => r.id === heldId)?.name ?? held.label}
       </SelectItem>
     ) : null
@@ -101,12 +86,7 @@ export function RoleSelect({
         className="w-full focus:border-muted-foreground sm:w-[330px]"
         aria-invalid={invalid || undefined}
       >
-        <SelectValue
-          placeholder={intl.formatMessage({
-            id: 'admin.settings.workspace.roleSelect.chooseARole',
-            defaultMessage: 'Choose a role',
-          })}
-        />
+        <SelectValue />
       </SelectTrigger>
       <SelectContent>
         <SelectGroup>
@@ -116,20 +96,20 @@ export function RoleSelect({
               defaultMessage: 'Presets',
             })}
           </SelectLabel>
-          <SelectItem value="member" disabled={!canGrant('member')}>
+          <SelectItem value="member">
             {intl.formatMessage({
               id: 'admin.settings.workspace.roleSelect.memberCanViewAnd',
               defaultMessage: 'Member - Can view and create feedback',
             })}
           </SelectItem>
-          <SelectItem value="admin" disabled={!canGrant('admin')}>
+          <SelectItem value="admin" disabled={!canGrantAdmin}>
             {intl.formatMessage({
               id: 'admin.settings.workspace.roleSelect.adminCanManageSettings',
               defaultMessage: 'Admin - Can manage settings and members',
             })}
           </SelectItem>
           {supportLead && (
-            <SelectItem value={supportLead.id} disabled={!canGrant(supportLead.id)}>
+            <SelectItem value={supportLead.id}>
               {intl.formatMessage({
                 id: 'team.roleSelect.supportLead',
                 defaultMessage:
@@ -148,7 +128,7 @@ export function RoleSelect({
               })}
             </SelectLabel>
             {customRoles.map((r) => (
-              <SelectItem key={r.id} value={r.id} disabled={!canGrant(r.id)}>
+              <SelectItem key={r.id} value={r.id}>
                 <span dir="auto">{r.name}</span>
               </SelectItem>
             ))}

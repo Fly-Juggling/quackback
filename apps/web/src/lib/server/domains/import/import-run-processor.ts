@@ -50,8 +50,7 @@ export async function runImportCommitJob(data: ImportCommitJobData): Promise<voi
         created: result.imported,
         updated: result.updated,
         skipped: result.skipped,
-        // Each skipped row is an error. Only the report is capped.
-        errors: result.skipped,
+        errors: result.errors.length,
       },
       result.errors
     )

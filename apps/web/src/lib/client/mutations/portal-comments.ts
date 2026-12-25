@@ -50,7 +50,6 @@ interface CreateCommentInput {
   contentJson?: TiptapContent | null
   parentId?: string | null
   postId: string
-  attemptId?: string
   authorName?: string | null
   authorEmail?: string | null
   principalId?: string | null
@@ -121,7 +120,6 @@ export function useCreateComment({ postId, author, onSuccess, onError }: UseCrea
       throwIfAttachmentRefusal(
         await createCommentFn({
           data: {
-            attemptId: input.attemptId,
             postId,
             content: input.content,
             contentJson: input.contentJson ?? undefined,

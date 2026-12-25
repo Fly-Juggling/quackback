@@ -28,7 +28,6 @@ export interface ExportRunRecord {
   fileName: string
   s3Key: string | null
   sizeBytes: number | null
-  sha256: string | null
   entityCounts: ExportRunEntityCounts | null
   error: string | null
   initiatedByPrincipalId: PrincipalId
@@ -95,7 +94,6 @@ export async function markExportRunRunning(id: ExportRunId): Promise<void> {
 export interface CompleteExportRunInput {
   s3Key: string
   sizeBytes: number
-  sha256: string
   entityCounts: ExportRunEntityCounts
 }
 
@@ -110,7 +108,6 @@ export async function completeExportRun(
       status: 'completed',
       s3Key: input.s3Key,
       sizeBytes: input.sizeBytes,
-      sha256: input.sha256,
       entityCounts: input.entityCounts,
       finishedAt: now,
       expiresAt: new Date(now.getTime() + EXPORT_RETENTION_DAYS * 24 * 60 * 60 * 1000),

@@ -1,6 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
-import { directoryPermissionsForKey } from '@/lib/server/domains/api/people-access'
 import { withApiKeyAuth } from '@/lib/server/domains/api/auth'
 import {
   successResponse,
@@ -33,7 +32,7 @@ export const Route = createFileRoute('/api/v1/users/$principalId')({
        */
       GET: async ({ request, params }) => {
         try {
-          const auth = await withApiKeyAuth(request, { permission: PERMISSIONS.PEOPLE_VIEW })
+          await withApiKeyAuth(request, { permission: PERMISSIONS.PEOPLE_VIEW })
 
           const principalId = parseTypeId<PrincipalId>(
             params.principalId,
@@ -44,9 +43,7 @@ export const Route = createFileRoute('/api/v1/users/$principalId')({
           const { getPortalUserDetail } = await import('@/lib/server/domains/users/user.detail')
           const { parseUserAttributes } = await import('@/lib/server/domains/users/user.attributes')
 
-          const user = await getPortalUserDetail(principalId, {
-            permissions: directoryPermissionsForKey(auth),
-          })
+          const user = await getPortalUserDetail(principalId)
 
           if (!user) {
             return notFoundResponse('User')

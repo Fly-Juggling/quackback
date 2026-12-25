@@ -204,8 +204,6 @@ export {
   accountProfileSync,
   invitation,
   invitationRelations,
-  portalInviteSends,
-  teamInviteSends,
   jwks,
   oauthAccessToken,
   oauthAccessTokenRelations,
@@ -296,7 +294,6 @@ export {
   DEFAULT_TICKET_STATUSES,
   // Schema tables - email channel (support platform §4.8)
   channelAccounts,
-  emailInboundAddresses,
   channelThreads,
   emailSendingDomains,
   emailSesTenants,
@@ -330,14 +327,11 @@ export {
   // Schema tables - import runs (imports & exports hub)
   importRuns,
   importRunsRelations,
-  importRunReviews,
-  importRecordLinks,
   // Schema tables - export runs (workspace data export)
   exportRuns,
   exportRunsRelations,
   // Schema tables - changelog
   changelogEntries,
-  changelogReleases,
   changelogEntriesRelations,
   changelogEntryPosts,
   changelogEntryPostsRelations,
@@ -410,9 +404,8 @@ export {
   webhooksRelations,
   // Schema tables - hook delivery idempotency
   hookDeliveries,
-  // Schema tables - durable event outbox and worker queue
+  // Schema tables - durable event outbox (EVENTING-V2 spine)
   events,
-  jobQueue,
   // Schema tables - third-party app platform
   apps,
   // Schema tables - audit log

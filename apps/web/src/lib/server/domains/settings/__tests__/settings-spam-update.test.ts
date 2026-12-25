@@ -11,10 +11,9 @@ const hoisted = vi.hoisted(() => ({
 }))
 
 vi.mock('../settings.helpers', () => ({
-  writeLockedSettings: async (_: unknown, write: (tx: unknown, row: unknown) => unknown) => {
-    const { db } = await import('@/lib/server/db')
-    return write(db, { id: 'settings_1', spamFilterConfig: hoisted.stored })
-  },
+  requireSettings: async () => ({ id: 'settings_1', spamFilterConfig: hoisted.stored }),
+  requireSettingsCached: async () => ({ id: 'settings_1', spamFilterConfig: hoisted.stored }),
+  invalidateSettingsCache: async () => {},
 }))
 vi.mock('@/lib/server/db', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/server/db')>()),
@@ -30,7 +29,7 @@ vi.mock('@/lib/server/db', async (importOriginal) => ({
   },
 }))
 
-import { updateSpamFilterConfig, spamFilterRevision } from '../settings.spam'
+import { updateSpamFilterConfig } from '../settings.spam'
 
 beforeEach(() => {
   hoisted.stored = null
@@ -38,18 +37,6 @@ beforeEach(() => {
 })
 
 describe('updateSpamFilterConfig', () => {
-  it('checks a reviewed replacement against the latest stored version before writing', async () => {
-    const revision = spamFilterRevision({ trustedSenders: [], aiClassifier: true })
-    await updateSpamFilterConfig({ trustedSenders: ['Example.test'], revision })
-    await expect(updateSpamFilterConfig({ revision, aiClassifier: false })).rejects.toMatchObject({
-      code: 'STALE_REVIEW',
-    })
-    expect(hoisted.written).toHaveLength(1)
-    expect(JSON.parse(hoisted.written[0])).toEqual({
-      trustedSenders: ['example.test'],
-      aiClassifier: true,
-    })
-  })
   it('keeps the AI classifier off when only the trusted-sender list is saved', async () => {
     hoisted.stored = JSON.stringify({ trustedSenders: [], aiClassifier: false })
     const result = await updateSpamFilterConfig({ trustedSenders: ['acme.com'] })

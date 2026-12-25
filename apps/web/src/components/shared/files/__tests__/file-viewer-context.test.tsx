@@ -7,13 +7,12 @@ import { act, fireEvent, render as rtlRender, screen, waitFor } from '@testing-l
 import { IntlProvider } from 'react-intl'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadViewerMessages } from '@/lib/shared/i18n'
-import { FileViewerProvider } from '../file-viewer-context'
-import { useFileViewer } from '../use-file-viewer'
+import { FileViewerProvider, useFileViewer } from '../file-viewer-context'
 import type { ViewerFile } from '../types'
 
 function render(
   node: React.ReactNode,
-  intl: { locale: string; messages: Record<string, string> } = { locale: 'en', messages: {} }
+  intl: { locale: string; messages: Record<string, string> } = { locale: 'en-US', messages: {} }
 ) {
   return rtlRender(
     <IntlProvider locale={intl.locale} messages={intl.messages}>

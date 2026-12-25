@@ -53,8 +53,6 @@ vi.mock('@/lib/server/db', () => {
   return {
     db: { select: () => ({ from: () => chain }) },
     workflows: { id: 'id', status: 'status', deletedAt: 'deleted_at', graph: 'graph' },
-    workflowRuns: { workflowId: 'workflow_id', state: 'state' },
-    sql: () => null,
     eq: () => null,
     and: () => null,
     isNull: () => null,

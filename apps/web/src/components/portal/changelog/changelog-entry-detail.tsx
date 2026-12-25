@@ -38,7 +38,6 @@ interface ChangelogEntryDetailProps {
   content: string
   contentJson: TiptapContent | null
   publishedAt: string
-  dateOnly?: boolean
   featuredImageUrl: string | null
   linkedPosts: LinkedPost[]
   categories?: CategoryBadge[]
@@ -48,7 +47,7 @@ interface ChangelogEntryDetailProps {
   fellBack?: boolean
 }
 
-/** Stored calendar overrides use UTC. Only publication times follow the reader's zone. */
+/** The entry's date, e.g. "October 1, 2026", in the reader's zone once hydrated. */
 const ENTRY_DATE: Intl.DateTimeFormatOptions = { month: 'long', day: 'numeric', year: 'numeric' }
 
 export function ChangelogEntryDetail({
@@ -56,7 +55,6 @@ export function ChangelogEntryDetail({
   content,
   contentJson,
   publishedAt,
-  dateOnly,
   featuredImageUrl,
   linkedPosts,
   categories = [],
@@ -75,7 +73,7 @@ export function ChangelogEntryDetail({
         <div className="hidden md:block w-40 shrink-0 pt-1">
           <LocalDate
             date={publishedAt}
-            options={dateOnly ? { ...ENTRY_DATE, timeZone: 'UTC' } : ENTRY_DATE}
+            options={ENTRY_DATE}
             className="text-sm text-muted-foreground"
           />
         </div>
@@ -85,7 +83,7 @@ export function ChangelogEntryDetail({
           {/* Mobile date */}
           <LocalDate
             date={publishedAt}
-            options={dateOnly ? { ...ENTRY_DATE, timeZone: 'UTC' } : ENTRY_DATE}
+            options={ENTRY_DATE}
             className="md:hidden text-sm text-muted-foreground mb-4 block"
           />
 

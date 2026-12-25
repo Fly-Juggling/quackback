@@ -87,7 +87,7 @@ export const getNotificationsFn = createServerFn({ method: 'GET' })
           type: n.type,
           title: n.title,
           body: n.body,
-          postId: n.post?.id ?? null,
+          postId: n.postId,
           commentId: n.commentId,
           conversationId: typeof conversationId === 'string' ? conversationId : null,
           ticketId: typeof ticketId === 'string' ? ticketId : null,

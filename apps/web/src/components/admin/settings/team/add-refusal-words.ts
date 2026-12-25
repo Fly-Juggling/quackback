@@ -15,8 +15,6 @@ export interface AddRefusalShown {
   reason?: AddRefusalReason
   email?: string
   principalId?: string
-  /** Invitations the daily limit still has room for. */
-  remaining?: number
 }
 
 /** Who a refusal is about: the chip's name, the address, or a plain "this person". */
@@ -44,21 +42,6 @@ export function addRefusalText(
   refusal: AddRefusalShown,
   chips: readonly AddChip[]
 ): string {
-  if (refusal.code === 'TEAM_INVITE_LIMIT') {
-    return refusal.remaining
-      ? intl.formatMessage(
-          {
-            id: 'admin.settings.workspace.addPeopleDialog.refusal.invitesLeft',
-            defaultMessage:
-              'Invitations left today: {count, number}. Add fewer people or try again later.',
-          },
-          { count: refusal.remaining }
-        )
-      : intl.formatMessage({
-          id: 'admin.shell.errorNotice.code.portalInviteLimit',
-          defaultMessage: "Today's invitation limit is reached. Try again later.",
-        })
-  }
   const who = refusedWho(intl, refusal, chips)
   switch (refusal.reason) {
     case 'self':

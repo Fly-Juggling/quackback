@@ -14,6 +14,7 @@ import {
   ilike,
   max,
   principal,
+  principalRoleAssignments,
   session,
   user,
   type Principal,
@@ -41,8 +42,7 @@ import {
   revokeRetiredInviteTokens,
 } from './team-promotion'
 import { assertSeatsAvailable, lockSeatLedger } from './seat-limit'
-import { lockTeamRoles } from '@/lib/server/domains/roles/role-write-lock'
-import { assertCanChangeTeamRole, assertPresetGrant } from '@/lib/server/domains/roles/role.grants'
+import { assertCanChangeTeamRole } from '@/lib/server/domains/roles/role.grants'
 import { cacheDel } from '@/lib/server/cache'
 import { personLanguageColumns, personLanguageOf } from '../users/person-language'
 
@@ -294,7 +294,6 @@ export async function updateMemberRole(
   }
 
   let assignedRoleName: string | null = null
-  let lockedRoleError: Error | null = null
   if (opts?.assignRoleId) {
     if (newRole !== 'member') {
       throw new ValidationError(
@@ -309,10 +308,22 @@ export async function updateMemberRole(
     }
     const { assertGrantableRole } = await import('@/lib/server/domains/roles/role.grants')
     const target = await assertGrantableRole(opts.assignRoleId, opts.granterPermissions)
-    // Read the plan outside the transaction. Only a locked assignment can
-    // tell us whether this is a new grant or keeping a role already held.
-    const { customRoleAssignmentError } = await import('@/lib/server/domains/roles/role.plan-lock')
-    lockedRoleError = await customRoleAssignmentError(target)
+    if (!target.isSystem) {
+      // Past the plan's custom-role cap, a custom role goes to nobody new.
+      const { assertCustomRoleAssignable } =
+        await import('@/lib/server/domains/roles/role.plan-lock')
+      const [held] = await db
+        .select({ id: principalRoleAssignments.id })
+        .from(principalRoleAssignments)
+        .where(
+          and(
+            eq(principalRoleAssignments.principalId, principalId),
+            eq(principalRoleAssignments.roleId, target.id)
+          )
+        )
+        .limit(1)
+      await assertCustomRoleAssignable(target, !!held)
+    }
     assignedRoleName = target.name
   }
   const { assertCanGrantTeamRole } = await import('@/lib/server/domains/roles/role.grants')
@@ -330,7 +341,7 @@ export async function updateMemberRole(
     // A customer teammate changes role; a portal user joins the team. Cloud
     // support (type=support) is an admin for privilege but is not on the
     // customer roster, and anonymous or service principals never join.
-    const isTeammate = isTeamMember(targetMember.role) && targetMember.type === 'user'
+    const isTeammate = isTeamMember(targetMember.role) && targetMember.type !== 'support'
     const isPortalUser =
       targetMember.role === 'user' && targetMember.type === 'user' && targetMember.userId != null
     if (!isTeammate && !isPortalUser) {
@@ -338,9 +349,7 @@ export async function updateMemberRole(
     }
     // Only an admin changes an admin's role.
     assertCanChangeTeamRole(targetMember.role, opts?.granterRole)
-    if (!opts?.assignRoleId) assertPresetGrant(newRole, opts?.granterPermissions)
     if (isPortalUser) {
-      if (lockedRoleError) throw lockedRoleError
       const [candidate] = await loadTeamCandidates([principalId])
       assertJoinsAtOnce(candidate)
     }
@@ -357,7 +366,7 @@ export async function updateMemberRole(
       }
     }
 
-    let previousRole: string = targetMember.role
+    const previousRole = targetMember.role
 
     if (isPortalUser) {
       // Joining the team takes a seat: count and write on one transaction
@@ -366,7 +375,6 @@ export async function updateMemberRole(
       // the one they take and it can never be accepted later.
       const { cacheKeys, retiredTokens } = await db.transaction(async (tx) => {
         await lockSeatLedger(tx)
-        await lockTeamRoles(tx, opts?.assignRoleId)
         const retiredTokens = await retirePendingInvitesFor(tx, [targetMember.userId as UserId])
         await assertSeatsAvailable(1, { executor: tx })
         const cacheKeys = await promotePortalUsers(
@@ -382,8 +390,7 @@ export async function updateMemberRole(
     } else {
       // Update the role (the factory busts PRINCIPAL_BY_USER from the row's
       // userId and reconciles the workspace assignment in the same transaction).
-      const result = await setPrincipalRole({ principalId }, newRole, {
-        memberEdit: { granterRole: opts?.granterRole, lockedRoleError },
+      await setPrincipalRole({ principalId }, newRole, {
         knownUserId: targetMember.userId,
         assignRoleId: opts?.assignRoleId,
         assignGrantedBy: actingPrincipalId,
@@ -392,7 +399,6 @@ export async function updateMemberRole(
         // member-to-member save.
         resetAssignment: newRole === 'member' && !opts?.assignRoleId,
       })
-      previousRole = result.previousRole ?? previousRole
     }
 
     // Audit the role change. Already audited from the SSO/JIT path
@@ -458,7 +464,7 @@ export async function removeTeamMember(
     }
 
     // Ensure target is a customer teammate. Cloud support is not on the roster.
-    if (!isTeamMember(targetMember.role) || targetMember.type !== 'user') {
+    if (!isTeamMember(targetMember.role) || targetMember.type === 'support') {
       throw new NotFoundError('MEMBER_NOT_FOUND', 'Team member not found')
     }
 
@@ -477,11 +483,10 @@ export async function removeTeamMember(
       }
     }
 
+    const previousRole = targetMember.role
+
     // Convert to portal user by setting role to 'user'
-    const { previousRole = targetMember.role } = await setPrincipalRole({ principalId }, 'user', {
-      knownUserId: targetMember.userId,
-      memberEdit: { granterRole: opts?.granterRole, lockedRoleError: null },
-    })
+    await setPrincipalRole({ principalId }, 'user', { knownUserId: targetMember.userId })
 
     // Audit the removal. The audit-event taxonomy already reserves
     // `user.removed` for this exact action (audit/log.ts); without an
@@ -523,14 +528,10 @@ export async function leaveTeamSelf(
       throw new NotFoundError('MEMBER_NOT_FOUND', 'Team member not found')
     }
 
-    const { previousRole = me.role } = await setPrincipalRole(
-      { principalId: actingPrincipalId },
-      'user',
-      { knownUserId: me.userId }
-    )
+    const previousRole = me.role
+    await setPrincipalRole({ principalId: actingPrincipalId }, 'user', { knownUserId: me.userId })
 
-    // An admin may have removed this person while the leave request waited.
-    if (actor && isTeamMember(previousRole)) {
+    if (actor) {
       await recordAuditEvent({
         event: 'user.removed',
         actor,

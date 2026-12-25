@@ -1,10 +1,11 @@
 'use client'
 
-import { lazy, Suspense, type ComponentType, type PropsWithChildren } from 'react'
+import { lazy, Suspense } from 'react'
 import { Link, useRouterState } from '@tanstack/react-router'
 import { ExclamationTriangleIcon } from '@heroicons/react/24/outline'
 import { Spinner } from '@/components/shared/spinner'
 import { Button } from '@/components/ui/button'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { useOptionalIntl } from '@/components/ui/use-optional-intl'
 import { NotificationItem } from './notification-item'
 import { useNotifications } from '@/lib/client/hooks/use-notifications-queries'
@@ -27,10 +28,9 @@ const listLoading = (
 
 interface NotificationDropdownProps {
   onClose?: () => void
-  Viewport: ComponentType<PropsWithChildren>
 }
 
-export function NotificationDropdown({ onClose, Viewport }: NotificationDropdownProps) {
+export function NotificationDropdown({ onClose }: NotificationDropdownProps) {
   const intl = useOptionalIntl()
   const { data, isLoading, isError } = useNotifications({ limit: 10 })
   const markAsRead = useMarkNotificationAsRead()
@@ -84,18 +84,20 @@ export function NotificationDropdown({ onClose, Viewport }: NotificationDropdown
       ) : hasNotifications ? (
         <Suspense fallback={listLoading}>
           <AreaMessages area="notificationText" fallback={listLoading}>
-            <Viewport>
-              <div className="divide-y divide-border/40">
-                {notifications.map((notification) => (
-                  <NotificationItem
-                    key={notification.id}
-                    notification={notification}
-                    onMarkAsRead={(id) => markAsRead.mutate(id)}
-                    onClick={onClose}
-                  />
-                ))}
-              </div>
-            </Viewport>
+            <div className="max-h-72 overflow-hidden">
+              <ScrollArea className="max-h-72">
+                <div className="divide-y divide-border/40">
+                  {notifications.map((notification) => (
+                    <NotificationItem
+                      key={notification.id}
+                      notification={notification}
+                      onMarkAsRead={(id) => markAsRead.mutate(id)}
+                      onClick={onClose}
+                    />
+                  ))}
+                </div>
+              </ScrollArea>
+            </div>
           </AreaMessages>
         </Suspense>
       ) : (
