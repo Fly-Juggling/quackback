@@ -166,12 +166,13 @@ describe('PortalHeader renders', () => {
     expect(counts.themeMenu).toBe(themeMenu)
   })
 
-  it('sets the logo, the tabs and the account controls in one row', async () => {
+  it('sets the logo beside the account controls, with the tabs in a row below', async () => {
     const { container } = await mount()
     const row = container.querySelector('[data-header-row]')
     expect(row).not.toBeNull()
     expect(row!.querySelector('[data-qb-edit="logo"]')).not.toBeNull()
-    expect(row!.querySelector('nav.portal-nav')).not.toBeNull()
+    expect(row!.querySelector('nav.portal-nav')).toBeNull()
+    expect(row!.nextElementSibling!.querySelector('nav.portal-nav')).not.toBeNull()
     expect(row!.contains(screen.getByRole('button', { name: 'Toggle theme' }))).toBe(true)
   })
 

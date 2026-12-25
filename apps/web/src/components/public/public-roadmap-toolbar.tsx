@@ -1,10 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useIntl, FormattedMessage } from 'react-intl'
-import { MagnifyingGlassIcon } from '@heroicons/react/24/solid'
-import { Button } from '@/components/ui/button'
+import { MagnifyingGlassIcon, XMarkIcon } from '@heroicons/react/24/solid'
 import { Combobox, type ComboboxOption } from '@/components/ui/combobox'
-import { Input } from '@/components/ui/input'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 
 type RoadmapSort = 'votes' | 'newest' | 'oldest'
 
@@ -25,24 +22,40 @@ export function PublicRoadmapToolbar({
   filterButton,
 }: PublicRoadmapToolbarProps): React.ReactElement {
   const intl = useIntl()
-  const [searchOpen, setSearchOpen] = useState(false)
   const [searchValue, setSearchValue] = useState(currentSearch ?? '')
-
-  // Sync local input when the search filter is cleared from somewhere else.
+  // The last query this field applied. When the URL catches up to it, the
+  // field keeps whatever was typed meanwhile; any other change (Clear all,
+  // Back) comes from elsewhere and replaces the field.
+  const appliedRef = useRef((currentSearch ?? '').trim())
+  const onSearchChangeRef = useRef(onSearchChange)
   useEffect(() => {
-    setSearchValue(currentSearch ?? '')
+    onSearchChangeRef.current = onSearchChange
+  })
+  useEffect(() => {
+    const external = currentSearch ?? ''
+    if (external.trim() === appliedRef.current) return
+    appliedRef.current = external.trim()
+    setSearchValue(external)
   }, [currentSearch])
+  useEffect(() => {
+    const query = searchValue.trim()
+    if (query === appliedRef.current) return
+    const timeoutId = setTimeout(() => {
+      appliedRef.current = query
+      onSearchChangeRef.current(query || undefined)
+    }, 300)
+    return () => clearTimeout(timeoutId)
+  }, [searchValue])
 
-  const handleSearchSubmit = (e: React.FormEvent): void => {
-    e.preventDefault()
-    onSearchChange(searchValue.trim() || undefined)
-    setSearchOpen(false)
-  }
+  const searchLabel = intl.formatMessage({
+    id: 'portal.feedback.toolbar.searchLabel',
+    defaultMessage: 'Search posts',
+  })
 
   const handleClearSearch = (): void => {
     setSearchValue('')
+    appliedRef.current = ''
     onSearchChange(undefined)
-    setSearchOpen(false)
   }
 
   const sortOptions = useMemo<ComboboxOption<RoadmapSort>[]>(
@@ -73,7 +86,7 @@ export function PublicRoadmapToolbar({
   )
 
   return (
-    <div className="flex items-center justify-between gap-3 sm:gap-4">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 sm:gap-x-4">
       {/* Sort */}
       <div className="flex items-center gap-2 min-w-0">
         <span className="text-xs text-muted-foreground hidden sm:inline">
@@ -88,47 +101,33 @@ export function PublicRoadmapToolbar({
         />
       </div>
 
-      {/* Right Actions */}
-      <div className="flex items-center gap-2">
-        <Popover open={searchOpen} onOpenChange={setSearchOpen}>
-          <PopoverTrigger asChild>
-            <Button variant="outline" size="sm" className="gap-1.5">
-              <MagnifyingGlassIcon className="h-4 w-4" />
-              <span className="hidden sm:inline">
-                <FormattedMessage id="portal.feedback.toolbar.search" defaultMessage="Search" />
-              </span>
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent className="max-w-[calc(100vw-2rem)] sm:w-80" align="end">
-            <form onSubmit={handleSearchSubmit} className="flex gap-2">
-              <Input
-                placeholder={intl.formatMessage({
-                  id: 'portal.feedback.toolbar.searchPlaceholder',
-                  defaultMessage: 'Search posts...',
-                })}
-                value={searchValue}
-                onChange={(e) => setSearchValue(e.target.value)}
-                dir="auto"
-                className="typed-field flex-1"
-                autoFocus
-              />
-              <Button type="submit" size="sm">
-                <FormattedMessage
-                  id="portal.feedback.toolbar.searchSubmit"
-                  defaultMessage="Search"
-                />
-              </Button>
-            </form>
-            {currentSearch && (
-              <Button variant="ghost" size="sm" className="mt-2 w-full" onClick={handleClearSearch}>
-                <FormattedMessage
-                  id="portal.feedback.toolbar.clearSearch"
-                  defaultMessage="Clear search"
-                />
-              </Button>
-            )}
-          </PopoverContent>
-        </Popover>
+      {/* Search and filter; on a phone they take a row of their own. */}
+      <div className="flex min-w-0 flex-1 basis-60 items-center gap-2 sm:ms-auto sm:max-w-sm">
+        <label className="flex h-11 lg:h-9 min-w-0 flex-1 items-center gap-2 rounded-full border border-border bg-transparent ps-3 pe-1 text-sm focus-within:ring-2 focus-within:ring-ring/50">
+          <MagnifyingGlassIcon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+          <input
+            type="search"
+            aria-label={searchLabel}
+            placeholder={searchLabel}
+            value={searchValue}
+            onChange={(e) => setSearchValue(e.target.value)}
+            dir="auto"
+            className="typed-field min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
+          />
+          {searchValue && (
+            <button
+              type="button"
+              onClick={handleClearSearch}
+              aria-label={intl.formatMessage({
+                id: 'portal.feedback.toolbar.clearSearch',
+                defaultMessage: 'Clear search',
+              })}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <XMarkIcon className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </label>
 
         {filterButton}
       </div>

@@ -20,6 +20,7 @@ import { getShowPoweredByFn } from '@/lib/server/functions/powered-by'
 import { useSessionContext, useWorkspaceSettings } from '@/lib/client/hooks/use-root-context'
 import { portalFeedSearchSchema } from '@/lib/shared/portal-feed-search'
 import { pageCanonical } from '@/lib/shared/section-links'
+import { FEEDBACK_TAB_SEARCH, portalHomePath } from '@/lib/shared/portal-header-nav'
 
 const searchSchema = portalFeedSearchSchema
 
@@ -43,6 +44,16 @@ function portalDataParams(searchParams: z.infer<typeof searchSchema>, userId: st
 
 export const Route = createFileRoute('/_portal/')({
   validateSearch: searchSchema,
+  // With Roadmap as the first tab, a bare "/" opens it. Any search (the
+  // Feedback tab's own, a filter, the admin preview) asks for the feed, and so
+  // does clearing the filters while already on it.
+  beforeLoad: ({ context, location, cause }) => {
+    const { settings } = context
+    if (cause === 'stay' || portalHomePath(settings?.portalConfig?.nav) === '/') return
+    if (!isProductEnabled(settings?.featureFlags, 'feedback')) return
+    if (Object.values(location.search).some((value) => value !== undefined)) return
+    throw redirect({ to: '/roadmap', replace: true })
+  },
   // Note: No loaderDeps - loader only runs on initial route load for SSR.
   // Client-side filter changes are handled by FeedbackContainer's usePublicPosts.
   // We access search params via location.search for initial SSR without triggering
@@ -96,7 +107,11 @@ export const Route = createFileRoute('/_portal/')({
       // the SSR HTML. `isEmpty` moved into the component (derived from the
       // suspense query) since the feed query is no longer awaited here.
       workspaceName: org.name,
-      canonicalUrl: pageCanonical('feedback', '/', context),
+      canonicalUrl: pageCanonical(
+        'feedback',
+        portalHomePath(org.portalConfig?.nav) === '/' ? '/' : `/?sort=${FEEDBACK_TAB_SEARCH.sort}`,
+        context
+      ),
       showPoweredBy,
     }
   },

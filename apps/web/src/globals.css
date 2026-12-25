@@ -521,6 +521,10 @@
   /* What sits on the header bar reads on its colour: the page's own colours
      when the header is the page (the defaults), worked out for the bar when
      the theme gives it a colour. Menus open in a portal, on the page. */
+  /* The page's colour, for what sits on the header but joins the page (the open tab). */
+  :root {
+    --portal-page-background: var(--background);
+  }
   .portal-header {
     --background: var(--header-background);
     --foreground: var(--header-foreground);

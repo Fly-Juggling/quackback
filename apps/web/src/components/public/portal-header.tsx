@@ -4,7 +4,14 @@ import { WideLogo } from './wide-logo'
 import { memo, useEffect, useRef, useState } from 'react'
 import { Link, useRouter, useRouterState, useRouteContext } from '@tanstack/react-router'
 import { useTheme } from 'next-themes'
-import { crossHostTabHref, isHelpPath, isTabActive, type PortalNavItem } from './portal-header-nav'
+import {
+  crossHostTabHref,
+  FEEDBACK_TAB_SEARCH,
+  isHelpPath,
+  isTabActive,
+  portalHomePath,
+  type PortalNavItem,
+} from './portal-header-nav'
 import { usePortalNavItems } from './use-portal-nav-items'
 import { isPortalSupportSurfaceEnabled } from '@/lib/shared/support-surfaces'
 import { useIntl, FormattedMessage } from 'react-intl'
@@ -28,10 +35,16 @@ import { Avatar } from '@/components/ui/avatar'
 import { UserStatsBar } from '@/components/shared/user-stats'
 import {
   ArrowRightStartOnRectangleIcon,
+  BookOpenIcon,
+  ChatBubbleLeftRightIcon,
   Cog6ToothIcon,
   ComputerDesktopIcon,
+  LightBulbIcon,
+  MapIcon,
+  MegaphoneIcon,
   MoonIcon,
   ShieldCheckIcon,
+  SignalIcon,
   SunIcon,
 } from '@heroicons/react/24/solid'
 import { useAuthPopoverSafe } from '@/components/auth/auth-popover-context'
@@ -52,7 +65,12 @@ import {
   useWorkspaceSettings,
 } from '@/lib/client/hooks/use-root-context'
 import { isSafeCallbackUrl } from '@/lib/shared/routing'
-import { usePreviewHelpCenter, usePreviewLogo, usePreviewName } from './preview-draft-context'
+import {
+  usePreviewHelpCenter,
+  usePreviewLogo,
+  usePreviewNav,
+  usePreviewName,
+} from './preview-draft-context'
 
 interface PortalHeaderProps {
   orgName: string
@@ -100,6 +118,8 @@ export function PortalHeader({
   })
 
   const navItems = usePortalNavItems()
+  const previewNav = usePreviewNav()
+  const homePath = portalHomePath(previewNav ?? settings?.portalConfig?.nav)
   // The Customise page's unsaved Help Center links and logo, in its preview only.
   const previewHelpCenter = usePreviewHelpCenter()
   const previewLogo = usePreviewLogo()
@@ -333,19 +353,19 @@ export function PortalHeader({
     </div>
   )
 
-  // One row: the logo, the tabs beside it, the account controls at the end.
-  // On a phone the tabs take a row of their own below, scrolling sideways.
+  // Two rows on a tinted band: the logo with the account controls, then the
+  // tabs. The open tab takes the page's colour, so it runs into the page.
   return (
     // A banner landmark, so the logo and account controls sit in one.
     <header
       ref={headerRef}
       data-qb-edit="header"
-      className="portal-header sticky top-0 z-40 w-full py-2 border-b border-[var(--header-border)] bg-[var(--header-background)] shadow-sm"
+      className="portal-header sticky top-0 z-40 w-full pt-2 bg-[color-mix(in_oklab,var(--foreground)_4%,var(--header-background))]"
     >
       <div className="max-w-6xl mx-auto w-full px-4 sm:px-6">
-        <div data-header-row="" className="flex flex-wrap items-center gap-x-4 md:flex-nowrap">
+        <div data-header-row="" className="flex items-center gap-x-4">
           <Link
-            to="/"
+            to={homePath}
             data-qb-edit="logo"
             className="portal-header__logo flex h-12 shrink-0 items-center gap-2"
           >
@@ -361,32 +381,33 @@ export function PortalHeader({
               <img
                 src={shownLogo}
                 alt={orgName}
-                className="h-8 w-8 [border-radius:calc(var(--radius)*0.6)]"
+                className="h-10 w-10 [border-radius:calc(var(--radius)*0.6)]"
               />
             ) : (
-              <div className="h-8 w-8 [border-radius:calc(var(--radius)*0.6)] bg-primary flex items-center justify-center text-primary-foreground font-semibold">
+              <div className="h-10 w-10 [border-radius:calc(var(--radius)*0.6)] bg-primary flex items-center justify-center text-primary-foreground font-semibold">
                 {nameInitial(orgName)}
               </div>
             )}
             {!shownWide && (
               <span
                 title={orgName}
-                className="portal-header__name font-heading font-semibold hidden sm:block max-w-[18ch] truncate text-[var(--header-foreground)]"
+                className="portal-header__name font-heading text-xl font-bold max-w-[12ch] sm:max-w-[24ch] truncate text-[var(--header-foreground)]"
               >
                 {orgName}
               </span>
             )}
           </Link>
-          <div className="order-last -mx-1 mt-1 basis-full overflow-x-auto px-1 scrollbar-none md:order-none md:mt-0 md:min-w-0 md:flex-1 md:basis-auto">
-            <Navigation
-              navItems={navItems}
-              helpHeaderLinks={
-                previewHelpCenter?.headerLinks ?? settings?.helpCenterConfig?.headerLinks
-              }
-              supportUnreadTotal={supportUnreadTotal}
-            />
-          </div>
-          <div className="ms-auto shrink-0 md:ms-0">{authButtons}</div>
+          <div className="ms-auto shrink-0">{authButtons}</div>
+        </div>
+        <div className="mt-1 overflow-x-auto scrollbar-none">
+          <Navigation
+            navItems={navItems}
+            helpHeaderLinks={
+              previewHelpCenter?.headerLinks ?? settings?.helpCenterConfig?.headerLinks
+            }
+            supportUnreadTotal={supportUnreadTotal}
+            feedIsHome={homePath === '/'}
+          />
         </div>
       </div>
     </header>
@@ -395,20 +416,31 @@ export function PortalHeader({
 
 const navItemClass = (isActive: boolean) =>
   cn(
-    'portal-nav__item px-3 py-2 text-sm font-medium transition-colors [border-radius:calc(var(--radius)*0.8)]',
+    'portal-nav__item inline-flex items-center gap-2 rounded-t-xl px-3 py-2.5 text-sm font-medium transition-colors sm:px-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
     isActive
-      ? 'portal-nav__item--active bg-[var(--nav-active-background)] text-[var(--nav-active-foreground)]'
-      : 'text-[var(--nav-inactive-color)] hover:text-[var(--nav-active-foreground)] hover:bg-[var(--nav-active-background)]/50'
+      ? 'portal-nav__item--active bg-[var(--portal-page-background)] text-[var(--nav-active-foreground)]'
+      : 'text-[var(--nav-inactive-color)] hover:text-[var(--nav-active-foreground)] hover:bg-[var(--portal-page-background)]/50'
   )
+
+const NAV_ICONS = {
+  feedback: LightBulbIcon,
+  roadmap: MapIcon,
+  changelog: MegaphoneIcon,
+  help: BookOpenIcon,
+  support: ChatBubbleLeftRightIcon,
+  status: SignalIcon,
+} as const
 
 function Navigation({
   navItems,
   helpHeaderLinks,
   supportUnreadTotal,
+  feedIsHome,
 }: {
   navItems: PortalNavItem[]
   helpHeaderLinks: { label: string; url: string }[] | undefined
   supportUnreadTotal: number
+  feedIsHome: boolean
 }) {
   // Admin-configured help center links render beside the built-in nav on help
   // pages only. External URLs open in a new tab; root-relative paths stay
@@ -437,6 +469,7 @@ function Navigation({
             key={item.id}
             item={item}
             unread={item.type === 'support' ? supportUnreadTotal : 0}
+            search={item.type === 'feedback' && !feedIsHome ? FEEDBACK_TAB_SEARCH : undefined}
           />
         )
       })}
@@ -468,8 +501,17 @@ type BuiltInNavItem = Extract<PortalNavItem, { kind: 'builtin' }>
  * count) renders only the tabs that changed.
  */
 const NavTab = memo(
-  function NavTab({ item, unread }: { item: BuiltInNavItem; unread: number }) {
+  function NavTab({
+    item,
+    unread,
+    search,
+  }: {
+    item: BuiltInNavItem
+    unread: number
+    search: typeof FEEDBACK_TAB_SEARCH | undefined
+  }) {
     const intl = useIntl()
+    const Icon = NAV_ICONS[item.type]
     // A tab for a section served on another host (help.acme.com) is a plain
     // link there: a client-side navigation would never reach the server. A
     // signed-in viewer goes through the sign-in handoff on that host.
@@ -496,11 +538,13 @@ const NavTab = memo(
     )
     return crossHostHref ? (
       <a href={crossHostHref} className={navItemClass(false)}>
+        <Icon className="h-4 w-4 shrink-0" aria-hidden />
         <span>{label}</span>
         {badge}
       </a>
     ) : (
-      <Link to={item.to} className={navItemClass(isActive)}>
+      <Link to={item.to} search={search} className={navItemClass(isActive)}>
+        <Icon className="h-4 w-4 shrink-0" aria-hidden />
         <span>{label}</span>
         {badge}
       </Link>
@@ -508,6 +552,7 @@ const NavTab = memo(
   },
   (prev, next) =>
     prev.unread === next.unread &&
+    prev.search === next.search &&
     prev.item.type === next.item.type &&
     prev.item.to === next.item.to &&
     prev.item.label === next.item.label &&

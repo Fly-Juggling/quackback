@@ -71,6 +71,8 @@ export interface RoadmapViewPost {
   statusId: PostStatusId | null
   /** Target ship date (time-based roadmap); serialized across the RPC boundary. */
   eta: Date | string | null
+  /** The start of the post's text, for the public board's cards. */
+  excerpt?: string | null
   board: {
     id: BoardId
     name: string

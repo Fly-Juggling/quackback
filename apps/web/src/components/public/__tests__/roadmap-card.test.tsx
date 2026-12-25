@@ -100,6 +100,32 @@ describe('RoadmapCard', () => {
   })
 })
 
+describe('RoadmapCard excerpt', () => {
+  const card = (
+    <RoadmapCard
+      id="post_6"
+      title="Dunkelmodus"
+      excerpt="Bitte ein dunkles Design"
+      voteCount={1}
+      commentCount={0}
+      board={{ slug: 'general', name: 'General' }}
+    />
+  )
+
+  it('shows the start of the post under its title', () => {
+    renderCard(card)
+    expect(screen.getByText('Bitte ein dunkles Design')).toBeInTheDocument()
+  })
+
+  it('leaves it out beside a translated title, since it is not translated', () => {
+    translation.on = true
+    translation.title = 'Dark mode'
+    renderCard(card)
+    expect(screen.getByText('Dark mode')).toBeInTheDocument()
+    expect(screen.queryByText('Bitte ein dunkles Design')).not.toBeInTheDocument()
+  })
+})
+
 describe('RoadmapCard voting', () => {
   const card = (props: Partial<React.ComponentProps<typeof RoadmapCard>> = {}) => (
     <RoadmapCard

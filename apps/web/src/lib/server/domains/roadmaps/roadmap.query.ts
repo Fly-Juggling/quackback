@@ -194,6 +194,8 @@ async function queryRoadmapPosts(
           commentCount: posts.commentCount,
           statusId: posts.statusId,
           eta: posts.eta,
+          // Enough for a card's two lines once its markup is stripped.
+          excerpt: sql<string | null>`LEFT(${posts.content}, 400)`,
         },
         board: { id: boards.id, name: boards.name, slug: boards.slug },
       })

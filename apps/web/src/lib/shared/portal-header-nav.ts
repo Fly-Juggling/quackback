@@ -141,6 +141,21 @@ export function resolvePortalNavItems(
 }
 
 /**
+ * Where the portal opens: the roadmap when it is the first tab an admin put in
+ * the nav, else the feedback feed. `/` stays the feed's address either way, so
+ * its tab then carries FEEDBACK_TAB_SEARCH to say the feed was asked for.
+ */
+export function portalHomePath(nav?: PortalNavConfig | null): '/' | '/roadmap' {
+  const first = nav?.items?.find(
+    (item) => item.type !== 'link' && (item.type === 'feedback' || item.enabled !== false)
+  )
+  return first?.type === 'roadmap' ? '/roadmap' : '/'
+}
+
+/** The feed's own default, written out: a bare `/` opens the portal's home. */
+export const FEEDBACK_TAB_SEARCH = { sort: 'trending' } as const
+
+/**
  * Seeds the admin nav editor's rows: the saved config order first, then any
  * built-in types the config doesn't mention (appended in default order, shown
  * as enabled). The editor shows every built-in — including currently

@@ -1,7 +1,7 @@
 import { useContext } from 'react'
 import { Link } from '@tanstack/react-router'
 import { IntlContext } from 'react-intl'
-import { Squares2X2Icon, CalendarIcon } from '@heroicons/react/24/solid'
+import { CalendarIcon } from '@heroicons/react/24/solid'
 import { ChatBubbleLeftIcon } from '@heroicons/react/24/outline'
 import { Badge } from '@/components/ui/badge'
 import { formatMonthYear } from '@/lib/shared/utils'
@@ -20,6 +20,8 @@ interface RoadmapCardProps {
     slug: string
     name: string
   }
+  /** The start of the post's text, shown under the title */
+  excerpt?: string | null
   /** Target ship date; rendered as a "Mar 2027" chip when present. */
   eta?: Date | string | null
   /** Whether the viewer can vote on the post's board */
@@ -36,6 +38,7 @@ export function RoadmapCard({
   voteCount,
   commentCount,
   board,
+  excerpt,
   eta,
   canVote = false,
   votingClosed = false,
@@ -48,7 +51,7 @@ export function RoadmapCard({
   return (
     <div className="roadmap-card portal-card [--portal-card-base:var(--post-card-background)] [--portal-card-edge-colour:var(--post-card-border)] [--portal-card-edge:50%] flex [border-radius:var(--radius)] border hover:bg-[var(--post-card-background)]/80 transition-colors">
       {/* Beside the link, not inside it: voting must not open the post. */}
-      <div className="roadmap-card__vote shrink-0 ps-3 py-3">
+      <div className="roadmap-card__vote shrink-0 ps-4 py-4">
         <AuthVoteButton
           postId={id as PostId}
           voteCount={voteCount}
@@ -60,35 +63,40 @@ export function RoadmapCard({
       <Link
         to="/b/$slug/posts/$postId"
         params={{ slug: board.slug, postId: id }}
-        className="roadmap-card__content flex-1 min-w-0 p-3"
+        className="roadmap-card__content flex-1 min-w-0 p-4"
       >
         <p
-          className="text-sm font-medium text-foreground line-clamp-2"
+          className="font-heading text-base font-semibold leading-snug text-foreground line-clamp-2"
           {...(listed.translated ? contentLangProps(locale) : {})}
         >
           {listed.title}
         </p>
-        <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-          <Badge variant="secondary" className="text-[11px] inline-flex items-center gap-0.5">
-            <Squares2X2Icon className="h-3 w-3 text-muted-foreground" />
-            <span>{board.name}</span>
-          </Badge>
-          {etaLabel && (
-            <Badge variant="secondary" className="text-[11px] inline-flex items-center gap-0.5">
-              <CalendarIcon className="h-3 w-3 text-muted-foreground" />
-              {etaLabel}
-            </Badge>
-          )}
-          {commentCount > 0 && (
-            <span
-              data-testid="roadmap-card-comment-count"
-              className="ms-auto flex items-center gap-0.5"
-            >
-              <ChatBubbleLeftIcon className="h-3 w-3" />
-              {commentCount}
-            </span>
-          )}
-        </div>
+        {/* The excerpt is in the language it was written in, so a translated
+            title stands alone. */}
+        {excerpt && !listed.translated && (
+          <p className="mt-1 text-sm text-muted-foreground line-clamp-2" dir="auto">
+            {excerpt}
+          </p>
+        )}
+        {(etaLabel || commentCount > 0) && (
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            {etaLabel && (
+              <Badge variant="secondary" className="text-[11px] inline-flex items-center gap-0.5">
+                <CalendarIcon className="h-3 w-3 text-muted-foreground" />
+                {etaLabel}
+              </Badge>
+            )}
+            {commentCount > 0 && (
+              <span
+                data-testid="roadmap-card-comment-count"
+                className="ms-auto flex items-center gap-1"
+              >
+                <ChatBubbleLeftIcon className="h-3.5 w-3.5" />
+                {commentCount}
+              </span>
+            )}
+          </div>
+        )}
       </Link>
     </div>
   )

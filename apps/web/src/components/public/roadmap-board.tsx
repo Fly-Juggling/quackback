@@ -107,9 +107,9 @@ export function RoadmapBoard({
   }
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col gap-4">
+    <div className="flex flex-col gap-4">
       {availableRoadmaps.length > 1 && (
-        <div className="space-y-2">
+        <div className="mx-auto w-full max-w-6xl px-4 sm:px-6 space-y-2">
           <RoadmapTabs
             roadmaps={availableRoadmaps}
             selectedId={effectiveSelectedId}
@@ -125,45 +125,48 @@ export function RoadmapBoard({
         </div>
       )}
 
-      <PublicRoadmapToolbar
-        currentSort={filters.sort ?? 'votes'}
-        onSortChange={(sort) => setFilters({ sort })}
-        currentSearch={filters.search}
-        onSearchChange={(search) => setFilters({ search })}
-        filterButton={
-          <PublicRoadmapToolbarFilterButton
-            boards={boards}
-            tags={tags}
-            segments={isTeamMember ? segments : undefined}
-            onToggleBoard={toggleBoard}
-            onToggleTag={toggleTag}
-            onToggleSegment={isTeamMember ? toggleSegment : undefined}
-          />
-        }
-      />
+      <div className="mx-auto w-full max-w-6xl px-4 sm:px-6 flex flex-col gap-4 empty:hidden">
+        <PublicRoadmapToolbar
+          currentSort={filters.sort ?? 'votes'}
+          onSortChange={(sort) => setFilters({ sort })}
+          currentSearch={filters.search}
+          onSearchChange={(search) => setFilters({ search })}
+          filterButton={
+            <PublicRoadmapToolbarFilterButton
+              boards={boards}
+              tags={tags}
+              segments={isTeamMember ? segments : undefined}
+              onToggleBoard={toggleBoard}
+              onToggleTag={toggleTag}
+              onToggleSegment={isTeamMember ? toggleSegment : undefined}
+            />
+          }
+        />
 
-      <PublicRoadmapFiltersBar
-        filters={filters}
-        onFiltersChange={setFilters}
-        onClearAll={clearFilters}
-        boards={boards}
-        tags={tags}
-        segments={isTeamMember ? segments : undefined}
-        onToggleBoard={toggleBoard}
-        onToggleTag={toggleTag}
-        onToggleSegment={isTeamMember ? toggleSegment : undefined}
-      />
+        <PublicRoadmapFiltersBar
+          filters={filters}
+          onFiltersChange={setFilters}
+          onClearAll={clearFilters}
+          boards={boards}
+          tags={tags}
+          segments={isTeamMember ? segments : undefined}
+          onToggleBoard={toggleBoard}
+          onToggleTag={toggleTag}
+          onToggleSegment={isTeamMember ? toggleSegment : undefined}
+        />
+      </div>
 
+      {/* The columns take the window's width, past the page's own. */}
       {effectiveSelectedId && (
-        <div className="relative flex-1 min-h-[24rem] sm:min-h-0">
+        <div className="relative mt-2">
           <div
             ref={columnsScroll.ref}
-            className="flex gap-4 pb-4 h-full overflow-x-auto overflow-y-hidden scrollbar-none snap-x snap-mandatory"
+            className="flex min-h-[24rem] gap-4 px-4 pb-8 scroll-px-4 overflow-x-auto overflow-y-hidden scrollbar-none snap-x snap-mandatory sm:gap-6 sm:px-6 sm:scroll-px-6"
           >
             {columns.map((column, index) => (
               <div
                 key={column.id}
-                className="snap-center sm:snap-start flex-1 min-w-[300px] lg:min-w-[256px] max-w-[350px] flex flex-col animate-in fade-in duration-200 fill-mode-backwards"
+                className="snap-center sm:snap-start flex-1 min-w-[300px] max-w-[400px] first:ms-auto last:me-auto animate-in fade-in duration-200 fill-mode-backwards"
                 style={{ animationDelay: `${index * 75}ms` }}
               >
                 <RoadmapColumn
@@ -187,7 +190,7 @@ export function RoadmapBoard({
                 id: 'portal.roadmap.columns.scrollLeft',
                 defaultMessage: 'Scroll columns left',
               })}
-              className="absolute start-0 top-0 bottom-4 flex items-center ps-1 pe-10 bg-gradient-to-r from-background/70 to-transparent z-10"
+              className="absolute start-0 top-0 bottom-8 flex items-start pt-40 ps-1 pe-10 bg-gradient-to-r from-background/70 to-transparent z-10"
             >
               <ChevronLeftIcon className="rtl:-scale-x-100 w-5 h-5 text-muted-foreground" />
             </button>
@@ -200,7 +203,7 @@ export function RoadmapBoard({
                 id: 'portal.roadmap.columns.scrollRight',
                 defaultMessage: 'Scroll columns right',
               })}
-              className="absolute end-0 top-0 bottom-4 flex items-center pe-1 ps-10 bg-gradient-to-l from-background/70 to-transparent z-10"
+              className="absolute end-0 top-0 bottom-8 flex items-start pt-40 pe-1 ps-10 bg-gradient-to-l from-background/70 to-transparent z-10"
             >
               <ChevronRightIcon className="rtl:-scale-x-100 w-5 h-5 text-muted-foreground" />
             </button>

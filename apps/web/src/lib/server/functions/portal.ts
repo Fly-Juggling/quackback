@@ -1,3 +1,4 @@
+import { contentPreview } from '@/lib/shared/utils/string'
 import { z } from 'zod'
 import { createServerFn, createServerOnlyFn } from '@tanstack/react-start'
 import { getRequestHeaders } from '@tanstack/react-start/server'
@@ -704,6 +705,7 @@ function serializePublicRoadmapPostsPage(
       commentCount: item.commentCount,
       statusId: item.statusId ? String(item.statusId) : null,
       eta: toIsoStringOrNull(item.eta),
+      excerpt: item.excerpt ? contentPreview(item.excerpt, 160) : null,
       board: { id: String(item.board.id), name: item.board.name, slug: item.board.slug },
     })),
   }
